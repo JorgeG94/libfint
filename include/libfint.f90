@@ -107,6 +107,14 @@ module libcint_fortran
                                int1e_a01gp_cart, int1e_a01gp_sph, &
                                int1e_prinvxp_cart, int1e_prinvxp_sph
     use cint_gen_intor2, only: int2e_ig1_cart, int2e_ig1_sph
+    ! The relativistic one- and two-electron operators: p.Vp, from which the
+    ! one-electron X2C Hamiltonian is built, and p x Vp with its two-electron
+    ! counterpart, the Breit-Pauli spin-orbit operator.  Generated with
+    ! everything else and reachable only through the generated modules until
+    ! now.
+    use cint_gen_intor1, only: int1e_pnucp_cart, int1e_pnucp_sph, &
+                               int1e_pnucxp_cart, int1e_pnucxp_sph
+    use cint_gen_intor2, only: int2e_p1vxp1_cart, int2e_p1vxp1_sph
     use cint_gen_hess,   only: int1e_ipipovlp_cart, int1e_ipipovlp_sph, &
                                int1e_ipovlpip_cart, int1e_ipovlpip_sph, &
                                int1e_ipipkin_cart, int1e_ipipkin_sph, &
@@ -166,6 +174,10 @@ module libcint_fortran
     public :: libcint_1e_a01gp_cart, libcint_1e_a01gp_sph
     public :: libcint_1e_prinvxp_cart, libcint_1e_prinvxp_sph
     public :: libcint_2e_ig1_cart, libcint_2e_ig1_sph
+    ! relativistic: X2C and the spin-orbit operator
+    public :: libcint_1e_pnucp_cart, libcint_1e_pnucp_sph
+    public :: libcint_1e_pnucxp_cart, libcint_1e_pnucxp_sph
+    public :: libcint_2e_p1vxp1_cart, libcint_2e_p1vxp1_sph
     public :: libcint_1e_ipipovlp_cart, libcint_1e_ipipovlp_sph
     public :: libcint_1e_ipovlpip_cart, libcint_1e_ipovlpip_sph
     public :: libcint_1e_ipipkin_cart, libcint_1e_ipipkin_sph
@@ -258,12 +270,14 @@ module libcint_fortran
     integer, parameter :: K_IPNUCIP = 16, K_IPIPRINV = 17, K_IPRINVIP = 18
     integer, parameter :: K_IGOVLP = 19, K_IGKIN = 20, K_IGNUC = 21, K_GIAO_IRJXP = 22
     integer, parameter :: K_GIAO_A11PART = 23, K_A01GP = 24, K_PRINVXP = 25
+    integer, parameter :: K_PNUCP = 26, K_PNUCXP = 27
     ! Components per shell pair, indexed by the code above: the Cartesian tensor
     ! in full, so 9 for rr and 27 for rrr rather than the 6 and 10 unique ones.
     ! The magnetic ones: three for a derivative with respect to the field or
     ! a cross product, nine for the field-by-moment tensors, row-major.
-    integer, parameter :: NCOMP_1E(25) = [1, 1, 1, 3, 3, 3, 9, 27, 9, 3, 9, 9, 9, 9, 9, 9, 9, 9, &
-                                          3, 3, 3, 3, 9, 9, 3]
+    ! The relativistic ones: one for the scalar p.Vp, three for p x Vp.
+    integer, parameter :: NCOMP_1E(27) = [1, 1, 1, 3, 3, 3, 9, 27, 9, 3, 9, 9, 9, 9, 9, 9, 9, 9, &
+                                          3, 3, 3, 3, 9, 9, 3, 1, 3]
     integer, parameter :: K2_IPIP1 = 1, K2_IPVIP1 = 2, K2_IP1IP2 = 3
     integer, parameter :: K3_IPIP1 = 1, K3_IPVIP1 = 2, K3_IP1IP2 = 3, K3_IPIP2 = 4
     integer, parameter :: K2C_IPIP1 = 5, K2C_IP1IP2 = 6
@@ -709,6 +723,22 @@ contains
             else
                 hv = int1e_prinvxp_sph(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
                                    bas, nbas, env(1:nenv), ws)
+            end if
+        case (K_PNUCP)
+            if (cart) then
+                hv = int1e_pnucp_cart(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
+                                      bas, nbas, env(1:nenv), ws)
+            else
+                hv = int1e_pnucp_sph(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
+                                     bas, nbas, env(1:nenv), ws)
+            end if
+        case (K_PNUCXP)
+            if (cart) then
+                hv = int1e_pnucxp_cart(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
+                                       bas, nbas, env(1:nenv), ws)
+            else
+                hv = int1e_pnucxp_sph(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
+                                      bas, nbas, env(1:nenv), ws)
             end if
         case default
             error stop "libcint_fortran: unknown 1e integral"
@@ -2500,6 +2530,62 @@ contains
         ret = run1e(K_PRINVXP, .false., buf, shls, atm, natm, bas, nbas, env)
     end function libcint_1e_prinvxp_sph
 
+    ! ---- relativistic: X2C and the spin-orbit operator --------------------
+    !
+    ! libcint's sign and component order, which PySCF's X2C and spin-orbit
+    ! code are written against.  The nuclear potential V is summed over every
+    ! atom in `atm`, with each atom's nuclear model, as nuc is.  pnucp is
+    ! symmetric; pnucxp, three components (x, y, z) of the cross product, is
+    ! antisymmetric, so a caller computes both (i, j) and (j, i) or fills one
+    ! triangle by antisymmetry.
+    function libcint_1e_pnucp_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run1e(K_PNUCP, .true., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_1e_pnucp_cart
+
+    function libcint_1e_pnucp_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run1e(K_PNUCP, .false., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_1e_pnucp_sph
+
+    function libcint_1e_pnucxp_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run1e(K_PNUCXP, .true., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_1e_pnucxp_cart
+
+    function libcint_1e_pnucxp_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run1e(K_PNUCXP, .false., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_1e_pnucxp_sph
+
     ! (g i j|k l): the two-electron integral differentiated through the
     ! gauge factor of the first pair.  Three components, the field's.
     ! Antisymmetric in (i, j) and symmetric in (k, l).
@@ -2549,6 +2635,56 @@ contains
         hv = int2e_ig1_sph(buf(1:n), dims, fshls, atm, natm, bas, nbas, env(1:nenv), ws)
         ret = merge(1_ip, 0_ip, hv)
     end function libcint_2e_ig1_sph
+
+    ! (p i x V p j | k l): the two-electron spin-orbit integral, V the
+    ! electron-electron Coulomb operator of the first pair.  Three components
+    ! of the cross product.  Antisymmetric in (i, j) and symmetric in (k, l).
+    function libcint_2e_p1vxp1_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out), target :: buf(*)
+        integer(ip), intent(in), target :: shls(4)
+        integer(ip), intent(in), target :: atm(0:LIBCINT_ATM_SLOTS*natm - 1)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in), target :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in), target :: env(*)
+        integer(ip) :: ret
+        integer :: dims(0:3), fshls(0:3), i, n, nenv
+        logical :: hv
+        ws%opt => null()
+        do i = 1, 4
+            fshls(i-1) = shls(i)
+            dims(i-1) = cint_cgto_cart(fshls(i-1), bas)
+        end do
+        n = product(dims) * 3
+        nenv = env_extent(shls, 4_ip, atm, natm, bas, nbas)
+        hv = int2e_p1vxp1_cart(buf(1:n), dims, fshls, atm, natm, bas, nbas, env(1:nenv), ws)
+        ret = merge(1_ip, 0_ip, hv)
+    end function libcint_2e_p1vxp1_cart
+
+    ! (p i x V p j | k l): the two-electron spin-orbit integral, V the
+    ! electron-electron Coulomb operator of the first pair.  Three components
+    ! of the cross product.  Antisymmetric in (i, j) and symmetric in (k, l).
+    function libcint_2e_p1vxp1_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out), target :: buf(*)
+        integer(ip), intent(in), target :: shls(4)
+        integer(ip), intent(in), target :: atm(0:LIBCINT_ATM_SLOTS*natm - 1)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in), target :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in), target :: env(*)
+        integer(ip) :: ret
+        integer :: dims(0:3), fshls(0:3), i, n, nenv
+        logical :: hv
+        ws%opt => null()
+        do i = 1, 4
+            fshls(i-1) = shls(i)
+            dims(i-1) = cint_cgto_spheric(fshls(i-1), bas)
+        end do
+        n = product(dims) * 3
+        nenv = env_extent(shls, 4_ip, atm, natm, bas, nbas)
+        hv = int2e_p1vxp1_sph(buf(1:n), dims, fshls, atm, natm, bas, nbas, env(1:nenv), ws)
+        ret = merge(1_ip, 0_ip, hv)
+    end function libcint_2e_p1vxp1_sph
 
     function libcint_1e_drinv_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
         real(dp), intent(out) :: buf(*)
