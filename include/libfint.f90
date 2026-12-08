@@ -115,6 +115,12 @@ module libcint_fortran
     use cint_gen_intor1, only: int1e_pnucp_cart, int1e_pnucp_sph, &
                                int1e_pnucxp_cart, int1e_pnucxp_sph
     use cint_gen_intor2, only: int2e_p1vxp1_cart, int2e_p1vxp1_sph
+    ! Their first derivatives, for the X2C gradient: (nabla i|p.Vp|j) over
+    ! every nucleus, and (nabla i|p.(1/r_C)p|j) about the origin in
+    ! env(PTR_RINV_ORIG), from which the derivative of one nucleus's term is
+    ! built as iprinv is for nuc.
+    use cint_gen_grad1,  only: int1e_ippnucp_cart, int1e_ippnucp_sph, &
+                               int1e_ipprinvp_cart, int1e_ipprinvp_sph
     use cint_gen_hess,   only: int1e_ipipovlp_cart, int1e_ipipovlp_sph, &
                                int1e_ipovlpip_cart, int1e_ipovlpip_sph, &
                                int1e_ipipkin_cart, int1e_ipipkin_sph, &
@@ -177,6 +183,8 @@ module libcint_fortran
     ! relativistic: X2C and the spin-orbit operator
     public :: libcint_1e_pnucp_cart, libcint_1e_pnucp_sph
     public :: libcint_1e_pnucxp_cart, libcint_1e_pnucxp_sph
+    public :: libcint_1e_ippnucp_cart, libcint_1e_ippnucp_sph
+    public :: libcint_1e_ipprinvp_cart, libcint_1e_ipprinvp_sph
     public :: libcint_2e_p1vxp1_cart, libcint_2e_p1vxp1_sph
     public :: libcint_1e_ipipovlp_cart, libcint_1e_ipipovlp_sph
     public :: libcint_1e_ipovlpip_cart, libcint_1e_ipovlpip_sph
@@ -270,14 +278,15 @@ module libcint_fortran
     integer, parameter :: K_IPNUCIP = 16, K_IPIPRINV = 17, K_IPRINVIP = 18
     integer, parameter :: K_IGOVLP = 19, K_IGKIN = 20, K_IGNUC = 21, K_GIAO_IRJXP = 22
     integer, parameter :: K_GIAO_A11PART = 23, K_A01GP = 24, K_PRINVXP = 25
-    integer, parameter :: K_PNUCP = 26, K_PNUCXP = 27
+    integer, parameter :: K_PNUCP = 26, K_PNUCXP = 27, K_IPPNUCP = 28, K_IPPRINVP = 29
     ! Components per shell pair, indexed by the code above: the Cartesian tensor
     ! in full, so 9 for rr and 27 for rrr rather than the 6 and 10 unique ones.
     ! The magnetic ones: three for a derivative with respect to the field or
     ! a cross product, nine for the field-by-moment tensors, row-major.
-    ! The relativistic ones: one for the scalar p.Vp, three for p x Vp.
-    integer, parameter :: NCOMP_1E(27) = [1, 1, 1, 3, 3, 3, 9, 27, 9, 3, 9, 9, 9, 9, 9, 9, 9, 9, &
-                                          3, 3, 3, 3, 9, 9, 3, 1, 3]
+    ! The relativistic ones: one for the scalar p.Vp, three for p x Vp and
+    ! for each of the two derivatives of p.Vp.
+    integer, parameter :: NCOMP_1E(29) = [1, 1, 1, 3, 3, 3, 9, 27, 9, 3, 9, 9, 9, 9, 9, 9, 9, 9, &
+                                          3, 3, 3, 3, 9, 9, 3, 1, 3, 3, 3]
     integer, parameter :: K2_IPIP1 = 1, K2_IPVIP1 = 2, K2_IP1IP2 = 3
     integer, parameter :: K3_IPIP1 = 1, K3_IPVIP1 = 2, K3_IP1IP2 = 3, K3_IPIP2 = 4
     integer, parameter :: K2C_IPIP1 = 5, K2C_IP1IP2 = 6
@@ -739,6 +748,22 @@ contains
             else
                 hv = int1e_pnucxp_sph(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
                                       bas, nbas, env(1:nenv), ws)
+            end if
+        case (K_IPPNUCP)
+            if (cart) then
+                hv = int1e_ippnucp_cart(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
+                                        bas, nbas, env(1:nenv), ws)
+            else
+                hv = int1e_ippnucp_sph(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
+                                       bas, nbas, env(1:nenv), ws)
+            end if
+        case (K_IPPRINVP)
+            if (cart) then
+                hv = int1e_ipprinvp_cart(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
+                                         bas, nbas, env(1:nenv), ws)
+            else
+                hv = int1e_ipprinvp_sph(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
+                                        bas, nbas, env(1:nenv), ws)
             end if
         case default
             error stop "libcint_fortran: unknown 1e integral"
@@ -2585,6 +2610,58 @@ contains
         integer(ip) :: ret
         ret = run1e(K_PNUCXP, .false., buf, shls, atm, natm, bas, nbas, env)
     end function libcint_1e_pnucxp_sph
+
+    ! The first derivatives of p.Vp for the X2C gradient, three components
+    ! each with nabla on the bra, libcint's sign.  ippnucp sums over every
+    ! nucleus, as pnucp does; ipprinvp is the operator p.(1/|r - C|)p about
+    ! the origin C in env(PTR_RINV_ORIG), unscaled by any charge, as iprinv is.
+    function libcint_1e_ippnucp_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run1e(K_IPPNUCP, .true., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_1e_ippnucp_cart
+
+    function libcint_1e_ippnucp_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run1e(K_IPPNUCP, .false., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_1e_ippnucp_sph
+
+    function libcint_1e_ipprinvp_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run1e(K_IPPRINVP, .true., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_1e_ipprinvp_cart
+
+    function libcint_1e_ipprinvp_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run1e(K_IPPRINVP, .false., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_1e_ipprinvp_sph
 
     ! (g i j|k l): the two-electron integral differentiated through the
     ! gauge factor of the first pair.  Three components, the field's.

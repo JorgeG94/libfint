@@ -416,6 +416,58 @@ program backend_check
          integer(c_int) :: cint1e_pnucxp_sph
       end function cint1e_pnucxp_sph
 
+      function cint1e_ippnucp_sph(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_ippnucp_sph')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_ippnucp_sph
+      end function cint1e_ippnucp_sph
+
+      function cint1e_ippnucp_cart(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_ippnucp_cart')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_ippnucp_cart
+      end function cint1e_ippnucp_cart
+
+      function cint1e_ipprinvp_sph(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_ipprinvp_sph')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_ipprinvp_sph
+      end function cint1e_ipprinvp_sph
+
+      function cint1e_ipprinvp_cart(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_ipprinvp_cart')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_ipprinvp_cart
+      end function cint1e_ipprinvp_cart
+
       function cint1e_pnucxp_cart(buf, shls, atm, natm, bas, nbas, env) &
               bind(C, name='cint1e_pnucxp_cart')
          import :: c_double, c_int
@@ -1314,6 +1366,25 @@ program backend_check
                ret = libcint_1e_pnucxp_cart(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
             end if
             call cmp(cbuf, fbuf, di*dj*3, "pnucxp", ibasis, sph, i, j, 0, 0, 2)
+
+            ! Their first derivatives, for the X2C gradient: over every
+            ! nucleus, and about the rinv origin set above.
+            if (sph == 1) then
+               ret = cint1e_ippnucp_sph(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_ippnucp_sph(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            else
+               ret = cint1e_ippnucp_cart(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_ippnucp_cart(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            end if
+            call cmp(cbuf, fbuf, di*dj*3, "ippnucp", ibasis, sph, i, j, 0, 0, 2)
+            if (sph == 1) then
+               ret = cint1e_ipprinvp_sph(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_ipprinvp_sph(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            else
+               ret = cint1e_ipprinvp_cart(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_ipprinvp_cart(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            end if
+            call cmp(cbuf, fbuf, di*dj*3, "ipprinvp", ibasis, sph, i, j, 0, 0, 2)
 
 
             if (sph == 1) then
