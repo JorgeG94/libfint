@@ -377,6 +377,138 @@ program backend_check
          integer(c_int) :: cint2e_ig1_cart
       end function cint2e_ig1_cart
 
+      function cint1e_pnucp_sph(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_pnucp_sph')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_pnucp_sph
+      end function cint1e_pnucp_sph
+
+      function cint1e_pnucp_cart(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_pnucp_cart')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_pnucp_cart
+      end function cint1e_pnucp_cart
+
+      function cint1e_pnucxp_sph(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_pnucxp_sph')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_pnucxp_sph
+      end function cint1e_pnucxp_sph
+
+      function cint1e_ippnucp_sph(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_ippnucp_sph')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_ippnucp_sph
+      end function cint1e_ippnucp_sph
+
+      function cint1e_ippnucp_cart(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_ippnucp_cart')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_ippnucp_cart
+      end function cint1e_ippnucp_cart
+
+      function cint1e_ipprinvp_sph(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_ipprinvp_sph')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_ipprinvp_sph
+      end function cint1e_ipprinvp_sph
+
+      function cint1e_ipprinvp_cart(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_ipprinvp_cart')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_ipprinvp_cart
+      end function cint1e_ipprinvp_cart
+
+      function cint1e_pnucxp_cart(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_pnucxp_cart')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_pnucxp_cart
+      end function cint1e_pnucxp_cart
+
+      function cint2e_p1vxp1_sph(buf, shls, atm, natm, bas, nbas, env, opt) &
+              bind(C, name='cint2e_p1vxp1_sph')
+         import :: c_double, c_int, c_ptr
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         type(c_ptr), value :: opt
+         integer(c_int) :: cint2e_p1vxp1_sph
+      end function cint2e_p1vxp1_sph
+
+      function cint2e_p1vxp1_cart(buf, shls, atm, natm, bas, nbas, env, opt) &
+              bind(C, name='cint2e_p1vxp1_cart')
+         import :: c_double, c_int, c_ptr
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         type(c_ptr), value :: opt
+         integer(c_int) :: cint2e_p1vxp1_cart
+      end function cint2e_p1vxp1_cart
+
 
       ! Overlap, second derivative on the bra (Spherical)
       function cint1e_ipipovlp_sph(buf, shls, atm, natm, bas, nbas, env) &
@@ -1213,6 +1345,47 @@ program backend_check
             end if
             call cmp(cbuf, fbuf, di*dj*3, "prinvxp", ibasis, sph, i, j, 0, 0, 2)
 
+            ! ---- relativistic: X2C's p.Vp and the spin-orbit p x Vp -------
+            ! A momentum on each side, so two orders above the nuclear
+            ! attraction. pnucxp is antisymmetric, so every ordered pair
+            ! matters here too.
+            if (sph == 1) then
+               ret = cint1e_pnucp_sph(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_pnucp_sph(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            else
+               ret = cint1e_pnucp_cart(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_pnucp_cart(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            end if
+            call cmp(cbuf, fbuf, di*dj*1, "pnucp", ibasis, sph, i, j, 0, 0, 2)
+
+            if (sph == 1) then
+               ret = cint1e_pnucxp_sph(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_pnucxp_sph(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            else
+               ret = cint1e_pnucxp_cart(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_pnucxp_cart(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            end if
+            call cmp(cbuf, fbuf, di*dj*3, "pnucxp", ibasis, sph, i, j, 0, 0, 2)
+
+            ! Their first derivatives, for the X2C gradient: over every
+            ! nucleus, and about the rinv origin set above.
+            if (sph == 1) then
+               ret = cint1e_ippnucp_sph(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_ippnucp_sph(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            else
+               ret = cint1e_ippnucp_cart(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_ippnucp_cart(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            end if
+            call cmp(cbuf, fbuf, di*dj*3, "ippnucp", ibasis, sph, i, j, 0, 0, 2)
+            if (sph == 1) then
+               ret = cint1e_ipprinvp_sph(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_ipprinvp_sph(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            else
+               ret = cint1e_ipprinvp_cart(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_ipprinvp_cart(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            end if
+            call cmp(cbuf, fbuf, di*dj*3, "ipprinvp", ibasis, sph, i, j, 0, 0, 2)
+
 
             if (sph == 1) then
                ret = cint1e_ipipovlp_sph(cbuf, shls, atm, 8_c_int, bas, nbas, env)
@@ -1422,6 +1595,16 @@ program backend_check
                   ret = libcint_2e_ig1_cart(fbuf, shls, atm, 8_ip, bas, nbas, env)
                end if
                call cmp(cbuf, fbuf, di*dj*dk*dl*3, "2e_ig1", ibasis, sph, i, j, k, l, 1)
+
+               ! (p i x V p j | k l), the two-electron spin-orbit integral
+               if (sph == 1) then
+                  ret = cint2e_p1vxp1_sph(cbuf, shls, atm, 8_c_int, bas, nbas, env, c_null_ptr)
+                  ret = libcint_2e_p1vxp1_sph(fbuf, shls, atm, 8_ip, bas, nbas, env)
+               else
+                  ret = cint2e_p1vxp1_cart(cbuf, shls, atm, 8_c_int, bas, nbas, env, c_null_ptr)
+                  ret = libcint_2e_p1vxp1_cart(fbuf, shls, atm, 8_ip, bas, nbas, env)
+               end if
+               call cmp(cbuf, fbuf, di*dj*dk*dl*3, "2e_p1vxp1", ibasis, sph, i, j, k, l, 2)
 
                if (sph == 1) then
                   ret = cint2e_ipip1_sph(cbuf, shls, atm, 8_c_int, bas, nbas, env, c_null_ptr)
