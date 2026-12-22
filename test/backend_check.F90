@@ -734,6 +734,60 @@ program backend_check
          integer(c_int) :: cint1e_iprinvip_cart
       end function cint1e_iprinvip_cart
 
+      function cint1e_ipipiprinv_sph(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_ipipiprinv_sph')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_ipipiprinv_sph
+      end function cint1e_ipipiprinv_sph
+
+      ! 1/|r-R| about PTR_RINV_ORIG, third derivative on the bra (Cartesian)
+      function cint1e_ipipiprinv_cart(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_ipipiprinv_cart')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_ipipiprinv_cart
+      end function cint1e_ipipiprinv_cart
+
+      function cint1e_ipiprinvip_sph(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_ipiprinvip_sph')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_ipiprinvip_sph
+      end function cint1e_ipiprinvip_sph
+
+      ! 1/|r-R| about PTR_RINV_ORIG, second derivative on bra and first on ket (Cartesian)
+      function cint1e_ipiprinvip_cart(buf, shls, atm, natm, bas, nbas, env) &
+              bind(C, name='cint1e_ipiprinvip_cart')
+         import :: c_double, c_int
+         real(c_double), intent(out) :: buf(*)
+         integer(c_int), intent(in) :: shls(*)
+         integer(c_int), intent(in) :: atm(*)
+         integer(c_int), value, intent(in) :: natm
+         integer(c_int), intent(in) :: bas(*)
+         integer(c_int), value, intent(in) :: nbas
+         real(c_double), intent(in) :: env(*)
+         integer(c_int) :: cint1e_ipiprinvip_cart
+      end function cint1e_ipiprinvip_cart
+
       ! ERI, second derivative on the first centre (Spherical)
       function cint2e_ipip1_sph(buf, shls, atm, natm, bas, nbas, env, opt) &
               bind(C, name='cint2e_ipip1_sph')
@@ -1458,6 +1512,24 @@ program backend_check
                ret = libcint_1e_iprinvip_cart(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
             end if
             call cmp(cbuf, fbuf, di*dj*9, "iprinvip", ibasis, sph, i, j, 0, 0, 2)
+
+            if (sph == 1) then
+               ret = cint1e_ipipiprinv_sph(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_ipipiprinv_sph(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            else
+               ret = cint1e_ipipiprinv_cart(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_ipipiprinv_cart(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            end if
+            call cmp(cbuf, fbuf, di*dj*27, "ipipiprinv", ibasis, sph, i, j, 0, 0, 2)
+
+            if (sph == 1) then
+               ret = cint1e_ipiprinvip_sph(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_ipiprinvip_sph(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            else
+               ret = cint1e_ipiprinvip_cart(cbuf, shls, atm, 8_c_int, bas, nbas, env)
+               ret = libcint_1e_ipiprinvip_cart(fbuf, shls(1:2), atm, 8_ip, bas, nbas, env)
+            end if
+            call cmp(cbuf, fbuf, di*dj*27, "ipiprinvip", ibasis, sph, i, j, 0, 0, 2)
 
             if (sph == 1) then
                ret = int1e_drinv_sph(cbuf, c_null_ptr, shls, atm, 8_c_int, bas, nbas, env, &
