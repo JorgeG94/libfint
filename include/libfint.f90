@@ -131,6 +131,10 @@ module libcint_fortran
                                int1e_iprinvip_cart, int1e_iprinvip_sph, &
                                int2e_ipip1_cart, int2e_ipip1_sph, int2e_ipvip1_cart, &
                                int2e_ipvip1_sph, int2e_ip1ip2_cart, int2e_ip1ip2_sph
+    ! The third derivatives about the origin in env(PTR_RINV_ORIG) that a
+    ! gradient of a point quadrupole's potential needs.
+    use cint_gen_deriv3, only: int1e_ipipiprinv_cart, int1e_ipipiprinv_sph, &
+                               int1e_ipiprinvip_cart, int1e_ipiprinvip_sph
     use cint_1e_grids,   only: int1e_grids_cart, int1e_grids_sph
     ! the ip-derivatives live with the other gradients, in grad1.c's module
     use cint_gen_grad1,  only: int1e_ipovlp_cart, int1e_ipovlp_sph, &
@@ -194,6 +198,8 @@ module libcint_fortran
     public :: libcint_1e_ipnucip_cart, libcint_1e_ipnucip_sph
     public :: libcint_1e_ipiprinv_cart, libcint_1e_ipiprinv_sph
     public :: libcint_1e_iprinvip_cart, libcint_1e_iprinvip_sph
+    public :: libcint_1e_ipipiprinv_cart, libcint_1e_ipipiprinv_sph
+    public :: libcint_1e_ipiprinvip_cart, libcint_1e_ipiprinvip_sph
     public :: libcint_1e_grids_cart, libcint_1e_grids_sph
     public :: libcint_2e_ipip1_cart, libcint_2e_ipip1_sph
     public :: libcint_2e_ipvip1_cart, libcint_2e_ipvip1_sph
@@ -279,14 +285,16 @@ module libcint_fortran
     integer, parameter :: K_IGOVLP = 19, K_IGKIN = 20, K_IGNUC = 21, K_GIAO_IRJXP = 22
     integer, parameter :: K_GIAO_A11PART = 23, K_A01GP = 24, K_PRINVXP = 25
     integer, parameter :: K_PNUCP = 26, K_PNUCXP = 27, K_IPPNUCP = 28, K_IPPRINVP = 29
+    integer, parameter :: K_IPIPIPRINV = 30, K_IPIPRINVIP = 31
     ! Components per shell pair, indexed by the code above: the Cartesian tensor
     ! in full, so 9 for rr and 27 for rrr rather than the 6 and 10 unique ones.
     ! The magnetic ones: three for a derivative with respect to the field or
     ! a cross product, nine for the field-by-moment tensors, row-major.
     ! The relativistic ones: one for the scalar p.Vp, three for p x Vp and
     ! for each of the two derivatives of p.Vp.
-    integer, parameter :: NCOMP_1E(29) = [1, 1, 1, 3, 3, 3, 9, 27, 9, 3, 9, 9, 9, 9, 9, 9, 9, 9, &
-                                          3, 3, 3, 3, 9, 9, 3, 1, 3, 3, 3]
+    ! The third derivatives: 27, the last nabla fastest.
+    integer, parameter :: NCOMP_1E(31) = [1, 1, 1, 3, 3, 3, 9, 27, 9, 3, 9, 9, 9, 9, 9, 9, 9, 9, &
+                                          3, 3, 3, 3, 9, 9, 3, 1, 3, 3, 3, 27, 27]
     integer, parameter :: K2_IPIP1 = 1, K2_IPVIP1 = 2, K2_IP1IP2 = 3
     integer, parameter :: K3_IPIP1 = 1, K3_IPVIP1 = 2, K3_IP1IP2 = 3, K3_IPIP2 = 4
     integer, parameter :: K2C_IPIP1 = 5, K2C_IP1IP2 = 6
@@ -763,6 +771,22 @@ contains
                                          bas, nbas, env(1:nenv), ws)
             else
                 hv = int1e_ipprinvp_sph(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
+                                        bas, nbas, env(1:nenv), ws)
+            end if
+        case (K_IPIPIPRINV)
+            if (cart) then
+                hv = int1e_ipipiprinv_cart(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
+                                         bas, nbas, env(1:nenv), ws)
+            else
+                hv = int1e_ipipiprinv_sph(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
+                                        bas, nbas, env(1:nenv), ws)
+            end if
+        case (K_IPIPRINVIP)
+            if (cart) then
+                hv = int1e_ipiprinvip_cart(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
+                                         bas, nbas, env(1:nenv), ws)
+            else
+                hv = int1e_ipiprinvip_sph(buf(1:di*dj*ncomp), dims, fshls, atm, natm, &
                                         bas, nbas, env(1:nenv), ws)
             end if
         case default
@@ -2978,6 +3002,58 @@ contains
         integer(ip) :: ret
         ret = run1e(K_IPRINVIP, .false., buf, shls, atm, natm, bas, nbas, env)
     end function libcint_1e_iprinvip_sph
+
+    ! The third derivatives of 1/|r - C| about the origin C in
+    ! env(PTR_RINV_ORIG), unscaled by any charge: (nabla nabla nabla i|1/r_C|j)
+    ! and (nabla nabla i|1/r_C|nabla j).  27 components, the last nabla
+    ! fastest: a, b, c in the order they are written is 9*(a-1)+3*(b-1)+c.
+    function libcint_1e_ipipiprinv_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run1e(K_IPIPIPRINV, .true., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_1e_ipipiprinv_cart
+
+    function libcint_1e_ipipiprinv_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run1e(K_IPIPIPRINV, .false., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_1e_ipipiprinv_sph
+
+    function libcint_1e_ipiprinvip_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run1e(K_IPIPRINVIP, .true., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_1e_ipiprinvip_cart
+
+    function libcint_1e_ipiprinvip_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run1e(K_IPIPRINVIP, .false., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_1e_ipiprinvip_sph
 
     function libcint_1e_grids_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
         real(dp), intent(out) :: buf(*)
