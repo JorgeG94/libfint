@@ -265,6 +265,13 @@ if(WITH_F12)
   add_executable(f12_check f12_check.F90)
   target_link_libraries(f12_check cint fint fint_test_systems m)
   add_test(NAME f12_check COMMAND $<TARGET_FILE:f12_check>)
+
+  # The quadrature past the end of its table, where the C is wrong and cannot
+  # be the reference.  Closed forms, so `fint` alone.
+  add_executable(stg_roots_check stg_roots_check.f90)
+  target_link_libraries(stg_roots_check fint m)
+  target_include_directories(stg_roots_check PRIVATE ${PROJECT_BINARY_DIR}/include)
+  add_test(NAME stg_roots_check COMMAND $<TARGET_FILE:stg_roots_check>)
 endif()
 
 # Source-level, no build needed: does the Fortran generator still know every

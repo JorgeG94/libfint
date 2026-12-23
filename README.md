@@ -37,6 +37,13 @@ scales afterwards. And
 because the C reads a `g` block it never writes -- that one is a bug in the C,
 and the patch is offered upstream.
 
+A further difference is deliberate, and only with `WITH_F12`. The Slater-geminal
+quadrature comes from a table that ends at `rho R^2 = 19683`. libcint keeps
+reading the last entry beyond it, so its `int2e_stg` and `int2e_yp` stop
+decaying between tight, distant charge distributions. libfint rescales the
+quadrature instead, and `stg_roots_check` holds it there to closed forms. Up to
+the end of the table the two are bit-identical.
+
 ## Status
 
 620 of libcint's 635 entry points are ported -- the 15 that are not are ones
