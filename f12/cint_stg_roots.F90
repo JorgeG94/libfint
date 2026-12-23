@@ -180,7 +180,10 @@ contains
       real(dp), intent(in)    :: ta, ua
       real(dp), intent(inout) :: rr(0:), ww(0:)
 
-      real(dp) :: u, uu, t, tt
+      ! The end of the table in T, and the U it stops below.
+      real(dp), parameter :: T_MAX = 19682.99_dp, U_MAX = 1.0e3_dp
+
+      real(dp) :: u, uu, t, tt, shrink
       integer  :: k, iu, it, base, offset
       ! Fixed bound, not 14*nroots: an automatic array with a runtime bound
       ! goes on the heap under gfortran, and a malloc/free pair per call is
@@ -189,9 +192,36 @@ contains
 
       base = (nroots-1)*nroots/2 * 19600
 
+      ! Past the table.  The rule integrates
+      !
+      !    t^(2k-2) exp(-T t^2 + U - U/t^2)   over 0 < t < 1,
+      !
+      ! whose peak, at t^2 = sqrt(U/T), is by then so far inside the interval
+      ! that the upper limit might as well be infinity.  Substituting
+      ! t^2 -> (T_MAX/T) t^2 then turns (T, U) into (T_MAX, U*T/T_MAX) exactly,
+      ! up to the constant exp(U - U*T/T_MAX): read the table there and shrink
+      ! the roots.
+      !
+      ! The C clamps T and leaves U alone, so its integrals stop decaying at
+      ! the end of the table: a geminal between tight, distant charge
+      ! distributions keeps the value it had at the edge.  This is the one
+      ! place the F12 family departs from it, and only for T > T_MAX.
       t = ta
-      if (t > 19682.99_dp) t = 19682.99_dp
       u = ua
+      shrink = 1.0_dp
+      if (t > T_MAX) then
+         shrink = T_MAX / t
+         u = u / shrink
+         t = T_MAX
+         if (u >= U_MAX .and. ua < U_MAX) then
+            ! T*U is beyond 1.9e7, and the integral below exp(-7800).
+            do k = 0, nroots - 1
+               rr(k) = 0.0_dp
+               ww(k) = 0.0_dp
+            end do
+            return
+         end if
+      end if
       if (t > 1.0_dp) then
          tt = log(t) * 0.9102392266268373_dp + 1.0_dp    ! log(t)/log(3) + 1
       else
@@ -223,6 +253,14 @@ contains
       do k = 0, nroots - 1
          ww(k) = ww(k) * uu
       end do
+
+      if (ta > T_MAX) then
+         uu = exp(ua - u)
+         do k = 0, nroots - 1
+            rr(k) = rr(k) * shrink
+            ww(k) = ww(k) * uu
+         end do
+      end if
    end subroutine cint_stg_roots
 
 end module cint_stg_quad
