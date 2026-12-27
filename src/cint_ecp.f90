@@ -26,7 +26,8 @@ module cint_ecp
                        BAS_SLOTS, PTR_COORD, ATM_SLOTS, cint_len_cart
    use cint_g1e, only: cint_common_fac_sp
    use cint_ecp_num, only: ecp_radial_grid, ECP_EXPCUTOFF, ECP_LEVEL0, &
-                           ECP_LEVEL_MAX, SO_TYPE_OF, ECP_LMAX, ECP_NRS
+                           ECP_LEVEL_MAX, SO_TYPE_OF, ECP_LMAX, ECP_NRS, &
+                           ECP_STEEP, ECP_GRADED_MAX, ecp_graded_grid
    use cint_ecp_ang, only: ecp_type1_rad_ang, ecp_type2_facs_ang, CART_POW_Y, CART_POW_Z
    use cint_ecp_rad, only: ecp_rad_part, ecp_type1_rad_part, ecp_type1_static_facs, &
                            ecp_type2_facs_rad
@@ -140,24 +141,15 @@ contains
       end do
    end function ecp_check_3c_overlap
 
-   !> Contraction coefficients scaled by the Gaussian prefactor at the ECP
-   pure subroutine scale_coeff(cei, ci, ai, r2ca, npi, nci, li)
+   !> Contraction coefficients times the angular factor of the shell
+   pure subroutine scale_coeff(cei, ci, npi, nci, li)
       real(dp), intent(out) :: cei(0:)
-      real(dp), intent(in) :: ci(0:), ai(0:)
-      real(dp), intent(in) :: r2ca
+      real(dp), intent(in) :: ci(0:)
       integer, intent(in) :: npi, nci, li
 
       real(dp), parameter :: PI = acos(-1.0_dp)
-      real(dp) :: tmp, common_fac
-      integer :: ip, ic
 
-      common_fac = cint_common_fac_sp(li)*4.0_dp*PI
-      do ip = 0, npi - 1
-         tmp = exp(-ai(ip)*r2ca)*common_fac
-         do ic = 0, nci - 1
-            cei(ic*npi + ip) = ci(ic*npi + ip)*tmp
-         end do
-      end do
+      cei(0:npi*nci - 1) = ci(0:npi*nci - 1)*cint_common_fac_sp(li)*4.0_dp*PI
    end subroutine scale_coeff
 
    pure function close_enough(x, y) result(c)
@@ -165,6 +157,46 @@ contains
       logical :: c
       c = abs(x - y) <= 1.0e-12_dp*max(abs(x), abs(y))
    end function close_enough
+
+   !> The largest exponent of a shell
+   pure function largest(sh, bas, env) result(a)
+      integer, intent(in) :: sh, bas(0:)
+      real(dp), intent(in) :: env(0:)
+      real(dp) :: a
+      integer :: p
+      p = bas(PTR_EXP + sh*BAS_SLOTS)
+      a = maxval(env(p:p + bas(NPRIM_OF + sh*BAS_SLOTS) - 1))
+   end function largest
+
+   !> The smallest exponent of a shell
+   pure function smallest(sh, bas, env) result(a)
+      integer, intent(in) :: sh, bas(0:)
+      real(dp), intent(in) :: env(0:)
+      real(dp) :: a
+      integer :: p
+      p = bas(PTR_EXP + sh*BAS_SLOTS)
+      a = minval(env(p:p + bas(NPRIM_OF + sh*BAS_SLOTS) - 1))
+   end function smallest
+
+   !> `ecp_graded_grid` for a shell pair and one group of ECP shells
+   subroutine steep_grid(rs, ws, n, shls, ecpshls, ecpbas, bas, env, r0)
+      real(dp), intent(out) :: rs(0:), ws(0:)
+      integer, intent(out) :: n
+      integer, intent(in) :: shls(0:1), ecpshls(0:1), ecpbas(0:), bas(0:)
+      real(dp), intent(in) :: env(0:), r0(2)
+      real(dp) :: cmin, cmax
+      integer :: k
+
+      cmin = huge(1.0_dp)
+      cmax = 0.0_dp
+      do k = ecpshls(0), ecpshls(1) - 1
+         cmin = min(cmin, smallest(k, ecpbas, env))
+         cmax = max(cmax, largest(k, ecpbas, env))
+      end do
+      call ecp_graded_grid(rs, ws, n, r0, &
+                           [smallest(shls(0), bas, env), smallest(shls(1), bas, env)], &
+                           [largest(shls(0), bas, env), largest(shls(1), bas, env)], cmin, cmax)
+   end subroutine steep_grid
 
    !> The local (type 1) ECP term, over one Cartesian shell pair
    !>
@@ -179,6 +211,8 @@ contains
    !> Twice and not once: one agreement can be a coincidence of a quadrature
    !> that has not yet resolved the integrand at all, and the C's own comment
    !> is that this converges from below.
+   !>
+   !> Steep shells do not refine: they take one pass over `ecp_graded_grid`.
    function ecp_type1_cart(gctr, shls, ecpbas, necpbas, atm, natm, bas, nbas, env) &
       result(has_value)
       real(dp), intent(inout) :: gctr(0:)
@@ -199,7 +233,7 @@ contains
       integer :: level, nrs0, start, step, nrs, pr, po
       real(dp) :: rca(3), rcb(3), rij(3), ri(3), rj(3), rc(3)
       real(dp) :: fac, wtscale
-      logical :: all_conv, pair_close
+      logical :: all_conv, pair_close, steep
       integer, allocatable :: ecploc(:), converged(:)
       real(dp), allocatable :: rs(:), ws(:), ur(:), rad_all(:), rad_ang(:)
       real(dp), allocatable :: rad_ang_all(:), ifac(:), jfac(:), cei(:), cej(:), plast(:)
@@ -233,9 +267,10 @@ contains
       di1 = li + 1; di2 = di1*di1; di3 = di2*di1
       dj1 = lj + 1; dj2 = dj1*dj1; dj3 = dj2*dj1
 
-      nrs_full = ECP_NRS
+      steep = max(largest(ish, bas, env), largest(jsh, bas, env)) > ECP_STEEP
+      nrs_full = merge(ECP_GRADED_MAX, ECP_NRS, steep)
       allocate (rs(0:nrs_full - 1), ws(0:nrs_full - 1))
-      call ecp_radial_grid(rs, ws)
+      if (.not. steep) call ecp_radial_grid(rs, ws)
 
       allocate (ecploc(0:necpbas))
       call ecp_loc_ecpbas(ecploc, nslots, ecpbas, necpbas)
@@ -263,10 +298,8 @@ contains
          has_value = 1
          rca = rc - ri
          rcb = rc - rj
-         call scale_coeff(cei, env(pci:), env(pai:), &
-                          rca(1)**2 + rca(2)**2 + rca(3)**2, npi, nci, li)
-         call scale_coeff(cej, env(pcj:), env(paj:), &
-                          rcb(1)**2 + rcb(2)**2 + rcb(3)**2, npj, ncj, lj)
+         call scale_coeff(cei, env(pci:), npi, nci, li)
+         call scale_coeff(cej, env(pcj:), npj, ncj, lj)
 
          converged = 0
          rad_all = 0.0_dp
@@ -274,6 +307,13 @@ contains
          step = 2**(ECP_LEVEL_MAX - ECP_LEVEL0)
          start = step - 1
          wtscale = real(step, dp)
+         if (steep) then
+            call steep_grid(rs, ws, nrs0, shls, ecploc(iloc:iloc + 1), ecpbas, bas, env, &
+                            [norm2(rca), norm2(rcb)])
+            step = 1
+            start = 0
+            wtscale = 1.0_dp
+         end if
 
          do level = ECP_LEVEL0, ECP_LEVEL_MAX
             call ecp_rad_part(ur, nrs, rs, start, nrs0, step, &
@@ -299,6 +339,8 @@ contains
                   call ecp_type1_rad_part(rad_all(pr:), li + lj, &
                                           sqrt(rij(1)**2 + rij(2)**2 + rij(3)**2)*2.0_dp, &
                                           env(pai + ip) + env(paj + jp), &
+                                          -env(pai + ip)*dot_product(rca, rca) &
+                                          - env(paj + jp)*dot_product(rcb, rcb), &
                                           ur, rs(start:), nrs, step)
                   pair_close = .true.
                   do i = 0, d2 - 1
@@ -317,7 +359,7 @@ contains
                end do
             end do
 
-            if (all_conv) exit
+            if (all_conv .or. steep) exit
             nrs0 = 2**level - 1
             step = 2**(ECP_LEVEL_MAX - level)
             start = (start - 1)/2
@@ -407,7 +449,7 @@ contains
       integer :: level, nrs0, start, step, pradi, pradj, prur, prad, mi, mj, po
       real(dp) :: rca(3), rcb(3), ri(3), rj(3), rc(3)
       real(dp) :: dca, dcb, s, wtscale, common_fac, acc
-      logical :: all_conv, pair_close
+      logical :: all_conv, pair_close, steep
       integer, allocatable :: ecploc(:), converged(:)
       real(dp), allocatable :: rs(:), ws(:), rur(:), radi(:), radj(:)
       real(dp), allocatable :: angi(:), angj(:), buf(:), rad_all(:), plast(:)
@@ -431,9 +473,10 @@ contains
       common_fac = cint_common_fac_sp(li)*cint_common_fac_sp(lj)*16.0_dp*PI*PI
 
       lilj1 = li + lj + 1
-      nrs_full = ECP_NRS
+      steep = max(largest(ish, bas, env), largest(jsh, bas, env)) > ECP_STEEP
+      nrs_full = merge(ECP_GRADED_MAX, ECP_NRS, steep)
       allocate (rs(0:nrs_full - 1), ws(0:nrs_full - 1))
-      call ecp_radial_grid(rs, ws)
+      if (.not. steep) call ecp_radial_grid(rs, ws)
 
       allocate (ecploc(0:necpbas))
       call ecp_loc_ecpbas(ecploc, nslots, ecpbas, necpbas)
@@ -483,6 +526,13 @@ contains
          step = 2**(ECP_LEVEL_MAX - ECP_LEVEL0)
          start = step - 1
          wtscale = real(step, dp)
+         if (steep) then
+            call steep_grid(rs, ws, nrs0, shls, ecploc(iloc:iloc + 1), ecpbas, bas, env, &
+                            [norm2(rca), norm2(rcb)])
+            step = 1
+            start = 0
+            wtscale = 1.0_dp
+         end if
 
          do level = ECP_LEVEL0, ECP_LEVEL_MAX
             call ecp_rad_part(rur, nrs, rs, start, nrs0, step, &
@@ -542,7 +592,7 @@ contains
                end do
             end do
 
-            if (all_conv) exit
+            if (all_conv .or. steep) exit
             nrs0 = 2**level - 1
             step = 2**(ECP_LEVEL_MAX - level)
             start = (start - 1)/2
