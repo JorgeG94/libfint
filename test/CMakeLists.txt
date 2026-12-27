@@ -196,6 +196,11 @@ target_link_libraries(rotaxis_check cint fint fint_test_systems m)
 target_include_directories(rotaxis_check PRIVATE ${PROJECT_BINARY_DIR}/include)
 add_test(NAME rotaxis_check COMMAND $<TARGET_FILE:rotaxis_check>)
 
+add_executable(rotaxis_parallel_check rotaxis_parallel_check.f90)
+target_link_libraries(rotaxis_parallel_check fint)
+target_include_directories(rotaxis_parallel_check PRIVATE ${PROJECT_BINARY_DIR}/include)
+add_test(NAME rotaxis_parallel_check COMMAND $<TARGET_FILE:rotaxis_parallel_check>)
+
 # The rotated-axis gradients against libfint's own int2e_ip1.
 add_executable(rotaxis_grad_check rotaxis_grad_check.F90)
 target_link_libraries(rotaxis_grad_check cint fint fint_test_systems m)

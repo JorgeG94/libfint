@@ -393,6 +393,9 @@ contains
       wn = sqrt(sum(w*w))
       if (wn > 1.0e-12_dp * max(rcd, 1.0_dp)) then
          xh = w / wn
+         ! again, for CD almost along AB; see cint_rotaxis_2e
+         xh = xh - sum(xh*zh)*zh
+         xh = xh / sqrt(sum(xh*xh))
       else
          ! CD parallel to AB (or a point): any x perpendicular to z will
          ! do.  Take the lab axis least aligned with z and project.
