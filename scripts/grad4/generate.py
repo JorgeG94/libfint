@@ -33,8 +33,8 @@ def main():
     files = {}
 
     o = [HEAD, "!", "! A pair's index of the density: from components to monomials about the",
-         "! first centre, and from those to Hermite Gaussians on P.  scripts/grad4/emit.py",
-         "! has the derivation.", "module cint_grad4_pairs", "   use cint_const, only: dp",
+         "! first centre, and from those to Hermite Gaussians on P.  See doc/GRAD4.md.",
+         "module cint_grad4_pairs", "   use cint_const, only: dp",
          "   use cint_rotaxis_lanes, only: VL", "   implicit none", "   private",
          "   public :: to_mono, to_hermite", "",
          "   ! Per pair code 4 rank_a + rank_b: total angular momentum, columns, and how",

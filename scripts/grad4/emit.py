@@ -1,31 +1,6 @@
 """The two-electron gradient of a shell quartet, contracted with its density,
-on all four centres in one pass.
-
-With G(ab,cd) the quartet's block of the two-particle density, what is wanted
-is sum G d(ab|cd)/dR for R = A, B, C, D.  Because the density is there from
-the start, everything that depends on one pair only is applied to IT, once,
-instead of to the integrals:
-
-  transfer   (r-A)^a (r-B)^b is a polynomial in r-A whose coefficients depend
-             on A-B alone, so a pair's index (a b) of G becomes an index e
-             over monomials (r-A)^e, once per contracted quartet.  The same
-             is done to what d/dB lowers, sum_b b_i G(a, b-1_i).
-  bra        under one bra primitive the monomials become Hermite Gaussians
-             on P: h(t,f).  This is where the contraction coefficients enter.
-  integrals  v(t,f) = (t| f), a Hermite Gaussian on P against the monomial
-             (r-C)^f on the ket primitive:
-                v(t, 0)       = R(t)
-                v(t, f + 1_j) = QC_j v(t,f) + (f_j v(t,f-1_j) - v(t+1_j,f))/2q
-  gradient   with E = sum h v and T_i = sum h(t,f) v(t+1_i,f), the derivative
-             with respect to P,
-                d/dB_i =  b/p T_i + 2ab/p (A-B)_i E + sum y_i(t,f) v(t,f)
-                d/dD_i = -d/q T_i + 2cd/q (C-D)_i E
-                         + sum h(t,f) [d/q f_i v(t,f-1_i)] - (what d/dD lowers)
-                d/dA = T - d/dB,   d/dC = -T - d/dD
-             with y_i(t) = 2b (t_i+1) h(t+1_i) - (what d/dB lowers).
-
-B and D are the centres differentiated because the canonical order gives them
-the lower angular momentum, so there is less to lower, and nothing for an s.
+on all four centres in one pass.  doc/GRAD4.md has the derivation and the
+names used here: h, y and v, and Hermite indices t and ket monomials f.
 
 The kernels depend on the bra through its total angular momentum only.
 Components are in libcint's order.

@@ -1,19 +1,8 @@
 !
-! The density-contracted gradient on four centres against the Rys path.
-!
-! int2e_grad4_cart/sph take a quartet's block of the two-particle density and
-! return its contraction with d(ij|kl)/dR for all four centres.  The reference
-! is four calls to int2e_ip1, one per centre on a permuted quartet, contracted
-! here: the fourth is computed and not taken from translational invariance,
-! which is what the path under test uses for two of its centres.  The density
-! is random, so that every component counts.
-!
-! Two exact algorithms round differently, so this is a tolerance, on the scale
-! of the sum of the absolute values of what is added up; int2e_ip1 is held to
-! libcint's bits by catalogue_check.
-!
-! Coverage is that of hgp_grad_check, d shells included, and the attenuated
-! operator erf(omega r)/r on top.
+! int2e_grad4 against int2e_ip1 on permuted quartets, contracted here with the
+! same random density.  All four centres are computed, not taken from
+! translational invariance.  The tolerance is on the scale of the sum of the
+! absolute values added up.
 !
 program grad4_check
    use cint_const, only: dp

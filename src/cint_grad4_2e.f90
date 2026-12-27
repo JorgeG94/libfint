@@ -1,19 +1,7 @@
 !
 ! The gradient of a shell quartet contracted with its block of the
-! two-particle density, on all four centres in one pass.
-!
-! int2e_ip1 gives d/dA of every integral of a quartet, so a gradient wants
-! three of them, on permuted quartets, and contracts what comes back.  Here
-! the density goes in and twelve numbers come out, which is worth more than
-! any tuning of the other: the density is carried towards the integrals
-! instead of the integrals towards the density, once per pair of shells, and
-! what is left to do per primitive quartet is small.  scripts/grad4/emit.py
-! has the derivation.  The method is McMurchie and Davidson's, J. Comput.
-! Phys. 26, 218 (1978).
-!
-! s, p, L and d shells, spherical or Cartesian in libcint's order, any
-! contraction, and the attenuated operator erf(omega r)/r.  grad4_check holds
-! it to int2e_ip1.
+! two-particle density, on all four centres in one pass: s, p, L and d
+! shells, spherical or Cartesian, and erf(omega r)/r.  See doc/GRAD4.md.
 !
 module cint_grad4_2e
    use cint_const, only: dp
@@ -71,10 +59,6 @@ contains
       has_value = grad4_drv(grad, gam, shls, atm, bas, env, .true.)
    end function int2e_grad4_sph
 
-   ! ---------------------------------------------------------------------
-   !
-   ! Assumed-size from here down, as in cint_hgp_2e.
-
    function grad4_drv(grad, gam, shls, atm, bas, env, sph) result(has_value)
       real(dp), intent(out) :: grad(3, 0:3)
       real(dp), intent(in)  :: gam(0:*)
@@ -93,8 +77,7 @@ contains
       if (env(PTR_RANGE_OMEGA) < 0.0_dp) error stop "libfint: no gradient of the short-range operator here"
       if (env(PTR_RANGE_OMEGA) > 0.0_dp) ow = 1.0_dp/env(PTR_RANGE_OMEGA)**2
 
-      ! Canonical order: the higher kind first in each pair, and the higher
-      ! pair first.
+      ! Canonical order: the higher kind first in each pair, the higher pair first.
       a = 0; b = 1; c = 2; d = 3
       if (sh(a)%rank < sh(b)%rank) then
          a = 1; b = 0
@@ -167,9 +150,7 @@ contains
          nkb = (nket + VL - 1)/VL
       end if
 
-      ! A generally contracted ket without L shells is folded: under one block
-      ! of primitives the densities of its contractions are added up, and the
-      ! kernel runs once and not once for each.
+      ! Without L shells the ket's contractions share one kernel call.
       fold = nck > 1 .and. ntk == 1
       nfold = 1
       if (fold) nfold = nck

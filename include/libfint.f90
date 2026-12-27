@@ -1645,12 +1645,10 @@ contains
     !> grad(:, x) = sum over the quartet of gam * d(ij|kl)/dR_x, for all four
     !> centres x at once.
     !>
-    !> gam is the quartet's block of the two-particle density, laid out as
-    !> libcint_2e_cart would lay out the integrals.  The derivative is the one
-    !> with respect to the centre, which is MINUS what int2e_ip1 has.  L
-    !> shells, spherical and Cartesian d shells and the attenuated operator
-    !> (LIBCINT_PTR_RANGE_OMEGA > 0) are covered; ask libcint_grad4_supported
-    !> first.  Returns 0, and a gradient of zero, for a quartet screened out.
+    !> gam is laid out as libcint_2e_cart lays out the integrals.  The sign is
+    !> that of the derivative by the centre, MINUS what int2e_ip1 has.  Ask
+    !> libcint_grad4_supported first.  Returns 0, and a gradient of zero, for a
+    !> quartet screened out.
     function libcint_2e_grad4_cart(grad, gam, shls, atm, natm, bas, nbas, env) result(ret)
         real(dp), intent(out) :: grad(3, 4)
         real(dp), intent(in) :: gam(*)
@@ -1689,7 +1687,7 @@ contains
         ret = merge(1_ip, 0_ip, int2e_grad4_sph(grad, gam(1:n), fshls, atm, natm, bas, nbas, env(1:nenv)))
     end function libcint_2e_grad4_sph
 
-    !> Cheap: it reads the four shells and omega, and copies nothing.
+    !> s, p, L and d shells, with omega >= 0.
     function libcint_grad4_supported(shls, bas, nbas, env) result(yes)
         integer(ip), intent(in) :: shls(4)
         integer(ip), intent(in) :: nbas
