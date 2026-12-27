@@ -64,6 +64,8 @@ module libcint_fortran
     use cint_1e_points,   only: int1e_points_cart, int1e_points_sph, int1e_points_pot_cart, int1e_points_pot_sph, &
                                 int1e_points_grad_cart, int1e_points_grad_sph, libcint_1e_points_ncomp => points_ncomp
     use cint_1e_moments,  only: int1e_moments_cart, int1e_moments_sph, libcint_solid_harmonics => solid_harmonics
+    use cint_1e_quad,     only: int1e_ovlp_quad_cart, int1e_ovlp_quad_sph, int1e_kin_quad_cart, int1e_kin_quad_sph
+    use cint_quad,        only: libcint_quad => quad
     ! The scalar ECP integrals. libcint has no ECP code at all, so the C-backed
     ! twin of this module cannot offer these and a caller that wants them has
     ! to be built against this backend -- which is what `ECP_AVAILABLE` on the
@@ -221,6 +223,8 @@ module libcint_fortran
     public :: libcint_1e_points_pot_cart, libcint_1e_points_pot_sph
     public :: libcint_1e_points_grad_cart, libcint_1e_points_grad_sph
     public :: libcint_1e_moments_cart, libcint_1e_moments_sph, libcint_solid_harmonics
+    public :: libcint_quad, libcint_1e_ovlp_quad_cart, libcint_1e_ovlp_quad_sph
+    public :: libcint_1e_kin_quad_cart, libcint_1e_kin_quad_sph
     public :: libcint_2e_rotaxis_cart, libcint_2e_rotaxis_sph, libcint_rotaxis_supported
     public :: libcint_2e_hgp_cart, libcint_2e_hgp_sph, libcint_hgp_supported
     public :: libcint_2e_ip1_rotaxis_cart, libcint_2e_ip1_rotaxis_sph
@@ -3626,6 +3630,49 @@ contains
         integer(ip) :: ret
         ret = run1e_moments(.false., buf, shls, atm, natm, bas, nbas, env, c, lmax)
     end function libcint_1e_moments_sph
+
+    ! The overlap and the kinetic energy in quadruple precision, from the
+    ! exact values of the doubles in env.  libcint_quad is the sixteen bytes of
+    ! a binary128: transfer(buf(k), 0.0_real128) where the compiler has it.
+    subroutine libcint_1e_ovlp_quad_cart(buf, shls, atm, natm, bas, nbas, env)
+        type(libcint_quad), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: natm, nbas
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, natm)
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, nbas)
+        real(dp), intent(in) :: env(*)
+        call int1e_ovlp_quad_cart(buf, shls, atm, bas, env)
+    end subroutine libcint_1e_ovlp_quad_cart
+
+    subroutine libcint_1e_ovlp_quad_sph(buf, shls, atm, natm, bas, nbas, env)
+        type(libcint_quad), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: natm, nbas
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, natm)
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, nbas)
+        real(dp), intent(in) :: env(*)
+        call int1e_ovlp_quad_sph(buf, shls, atm, bas, env)
+    end subroutine libcint_1e_ovlp_quad_sph
+
+    subroutine libcint_1e_kin_quad_cart(buf, shls, atm, natm, bas, nbas, env)
+        type(libcint_quad), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: natm, nbas
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, natm)
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, nbas)
+        real(dp), intent(in) :: env(*)
+        call int1e_kin_quad_cart(buf, shls, atm, bas, env)
+    end subroutine libcint_1e_kin_quad_cart
+
+    subroutine libcint_1e_kin_quad_sph(buf, shls, atm, natm, bas, nbas, env)
+        type(libcint_quad), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: natm, nbas
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, natm)
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, nbas)
+        real(dp), intent(in) :: env(*)
+        call int1e_kin_quad_sph(buf, shls, atm, bas, env)
+    end subroutine libcint_1e_kin_quad_sph
 
     function libcint_2e_ipip1_cart(buf, shls, atm, natm, bas, nbas, env, opt) result(ret)
         real(dp), intent(out) :: buf(*)
