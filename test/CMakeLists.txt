@@ -188,6 +188,12 @@ target_link_libraries(l_shell_check fint m)
 target_include_directories(l_shell_check PRIVATE ${PROJECT_BINARY_DIR}/include)
 add_test(NAME l_shell_check COMMAND $<TARGET_FILE:l_shell_check>)
 
+# The Rys path over several primitive quartets at a time against one at a time.
+add_executable(rys_lanes_check rys_lanes_check.f90)
+target_link_libraries(rys_lanes_check fint m)
+target_include_directories(rys_lanes_check PRIVATE ${PROJECT_BINARY_DIR}/include)
+add_test(NAME rys_lanes_check COMMAND $<TARGET_FILE:rys_lanes_check>)
+
 # The rotated-axis MMD path against the Rys path: libfint against itself, so
 # libcint only for the shared basis-set helper (CINTgto_norm), and the same
 # tolerance argument l_shell_check makes.

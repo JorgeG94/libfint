@@ -56,6 +56,10 @@ module cint_workspace
       ! POINTER, not allocatable: the caller owns it and typically keeps one
       ! per integral type, swapping which is current between calls.
       type(cint_opt_t), pointer :: opt => null()
+      ! Index maps of int2e quartets with L shells, which the optimizer does
+      ! not keep, by the four shell kinds; cint_2e fills it as they turn up.
+      integer, allocatable :: sp_off(:), sp_map(:)
+      integer :: sp_top = 0
    end type cint_ws
 
 contains
@@ -182,6 +186,8 @@ contains
       type(cint_ws), intent(inout) :: ws
       if (allocated(ws%d)) deallocate(ws%d)
       if (allocated(ws%i)) deallocate(ws%i)
+      if (allocated(ws%sp_off)) deallocate(ws%sp_off, ws%sp_map)
+      ws%sp_top = 0
       ws%dtop = 0
       ws%itop = 0
    end subroutine ws_release
