@@ -60,6 +60,7 @@ module libcint_fortran
     use cint_gen_grad1,   only: int1e_ipnuc_cart, int1e_ipnuc_sph, &
                                 int1e_iprinv_cart, int1e_iprinv_sph
     use cint_gen_grad2,   only: int2e_ip1_cart, int2e_ip1_sph
+    use cint_4c1e,        only: int4c1e_cart, int4c1e_sph, int4c1e_ip1_cart, int4c1e_ip1_sph
     ! The scalar ECP integrals. libcint has no ECP code at all, so the C-backed
     ! twin of this module cannot offer these and a caller that wants them has
     ! to be built against this backend -- which is what `ECP_AVAILABLE` on the
@@ -211,6 +212,8 @@ module libcint_fortran
     public :: libcint_2e_ip1ip2_cart, libcint_2e_ip1ip2_sph
 
     public :: libcint_2e_cart, libcint_2e_sph
+    public :: libcint_4c1e_cart, libcint_4c1e_sph
+    public :: libcint_4c1e_ip1_cart, libcint_4c1e_ip1_sph
     public :: libcint_2e_rotaxis_cart, libcint_2e_rotaxis_sph, libcint_rotaxis_supported
     public :: libcint_2e_hgp_cart, libcint_2e_hgp_sph, libcint_hgp_supported
     public :: libcint_2e_ip1_rotaxis_cart, libcint_2e_ip1_rotaxis_sph
@@ -931,6 +934,50 @@ contains
         end select
         ret = merge(1_ip, 0_ip, hv)
     end function run2e_hess
+
+    ! The overlap of four shells at one point (ncomp = 1) and its derivative
+    ! on the first centre (ncomp = 3), in the layout and sign of int2e and
+    ! int2e_ip1.  No optimizer: there is none for this family.
+    function run4c1e(ncomp, cart, buf, shls, atm, natm, bas, nbas, env) result(ret)
+        integer,     intent(in) :: ncomp
+        logical,     intent(in) :: cart
+        integer(ip), intent(in) :: natm, nbas
+        real(dp),    intent(out), target :: buf(*)
+        integer(ip), intent(in),  target :: shls(4)
+        integer(ip), intent(in),  target :: atm(0:LIBCINT_ATM_SLOTS*natm - 1)
+        integer(ip), intent(in),  target :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
+        real(dp),    intent(in),  target :: env(*)
+        integer(ip) :: ret
+        integer :: dims(0:3), fshls(0:3), i, n, nenv
+        logical :: hv
+
+        call ws_bind_opt()
+        do i = 1, 4
+            fshls(i-1) = shls(i)
+            if (cart) then
+                dims(i-1) = cint_cgto_cart(fshls(i-1), bas)
+            else
+                dims(i-1) = cint_cgto_spheric(fshls(i-1), bas)
+            end if
+        end do
+        n = product(dims) * ncomp
+        nenv = env_extent(shls, 4_ip, atm, natm, bas, nbas)
+
+        if (ncomp == 1) then
+            if (cart) then
+                hv = int4c1e_cart(buf(1:n), dims, fshls, atm, natm, bas, nbas, env(1:nenv), ws)
+            else
+                hv = int4c1e_sph(buf(1:n), dims, fshls, atm, natm, bas, nbas, env(1:nenv), ws)
+            end if
+        else
+            if (cart) then
+                hv = int4c1e_ip1_cart(buf(1:n), dims, fshls, atm, natm, bas, nbas, env(1:nenv), ws)
+            else
+                hv = int4c1e_ip1_sph(buf(1:n), dims, fshls, atm, natm, bas, nbas, env(1:nenv), ws)
+            end if
+        end if
+        ret = merge(1_ip, 0_ip, hv)
+    end function run4c1e
 
     ! The second derivatives of the fitting integrals a density-fitted Hessian
     ! is built from: four three-centre `(ij|P)` kernels and two two-centre
@@ -3272,6 +3319,54 @@ contains
         integer(ip) :: ret
         ret = run1e_grids(.false., buf, shls, atm, natm, bas, nbas, env)
     end function libcint_1e_grids_sph
+
+    function libcint_4c1e_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(4)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run4c1e(1, .true., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_4c1e_cart
+
+    function libcint_4c1e_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(4)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run4c1e(1, .false., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_4c1e_sph
+
+    function libcint_4c1e_ip1_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(4)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run4c1e(3, .true., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_4c1e_ip1_cart
+
+    function libcint_4c1e_ip1_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(4)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run4c1e(3, .false., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_4c1e_ip1_sph
 
     function libcint_2e_ipip1_cart(buf, shls, atm, natm, bas, nbas, env, opt) result(ret)
         real(dp), intent(out) :: buf(*)

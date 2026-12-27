@@ -29,6 +29,7 @@ module cint_2e
    ! The optimizer builder comes in with the bare `use cint_g2e` above; naming
    ! it again here adds no visibility and ifx says so, remark #6536.
    use cint_bas,       only: NPRIM_OF, PTR_EXP, PTR_COEFF, NF_SP
+   use cint_g4c1e,     only: cint_g0_4c1e
    use cint_blas,      only: cint_dmat_transpose, cint_dplus_transpose
    use cint_cart2sph,  only: cint_c2s_bra_sph, cint_c2s_ket_sph, &
                                 RESULT_IN_GCART, RESULT_IN_GSPH
@@ -55,6 +56,20 @@ contains
       procedure(g0_2e_iface) :: f
       f12_hook => f
    end subroutine cint_2e_set_f12_hook
+
+   ! The kernel of any operator that is not the Coulomb one.
+   function other_g0(g, rij, rkl, cutoff, envs) result(ok)
+      real(dp), intent(inout), contiguous :: g(0:)   ! or the kernel gets a copy
+      real(dp), intent(in)    :: rij(0:2), rkl(0:2)
+      real(dp), intent(in)    :: cutoff
+      type(cint_env_vars), intent(in) :: envs
+      integer :: ok
+      if (envs%g0_kind == G0_DELTA) then
+         ok = cint_g0_4c1e(g, rij, rkl, cutoff, envs)
+      else
+         ok = f12_hook(g, rij, rkl, cutoff, envs)
+      end if
+   end function other_g0
 
    ! Contract the g intermediates over the Rys roots.
    !
@@ -280,7 +295,7 @@ contains
       ! deliberately still computed here, because the C's cached copy is
       ! built with a different angular bound and would change which
       ! primitives survive screening.
-      logical :: use_opt, use_f12
+      logical :: use_opt, use_g0
       ! L SHELLS.  `sp_x` is "this index carries s and p together"; `ctr_x`
       ! is "this index needs an explicit primitive-to-contracted step", which
       ! is the question the loop below actually asks and which an L shell
@@ -363,7 +378,7 @@ contains
 
       use_opt = .false.
       if (associated(ws%opt)) use_opt = cint_opt_usable(ws%opt, 4, envs)
-      use_f12 = envs%g0_kind /= G0_COULOMB
+      use_g0 = envs%g0_kind /= G0_COULOMB
 
       call ws_alloc_d(ws, i_prim + j_prim + k_prim + l_prim, olm)
       if (use_opt) then
@@ -660,8 +675,8 @@ contains
                   expijkl = pdp(kij)%eij * ekl
                   fac1i = fac1j * cip(ip) * expijkl
                   envs%fac = fac1i
-                  if (use_f12) then
-                     g0ok = f12_hook(gp, pdp(kij)%rij, rkl, cutoff, envs)
+                  if (use_g0) then
+                     g0ok = other_g0(gp, pdp(kij)%rij, rkl, cutoff, envs)
                   else
                      g0ok = cint_g0_2e(gp, pdp(kij)%rij, rkl, cutoff, envs)
                   end if
@@ -759,8 +774,8 @@ contains
                   if (lanes) then
                      g0ok = 1
                      ogp = obuf + kij*nf
-                  else if (use_f12) then
-                     g0ok = f12_hook(gp, pdp(kij)%rij, rkl, cutoff, envs)
+                  else if (use_g0) then
+                     g0ok = other_g0(gp, pdp(kij)%rij, rkl, cutoff, envs)
                   else
                      g0ok = cint_g0_2e(gp, pdp(kij)%rij, rkl, cutoff, envs)
                   end if

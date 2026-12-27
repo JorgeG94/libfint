@@ -240,6 +240,12 @@ target_link_libraries(hgp_check cint fint fint_test_systems m)
 target_include_directories(hgp_check PRIVATE ${PROJECT_BINARY_DIR}/include)
 add_test(NAME hgp_check COMMAND $<TARGET_FILE:hgp_check>)
 
+# The four-centre overlap, against libcint's and against int3c1e.
+add_executable(int4c1e_check int4c1e_check.F90)
+target_link_libraries(int4c1e_check cint fint fint_test_systems m)
+target_include_directories(int4c1e_check PRIVATE ${PROJECT_BINARY_DIR}/include)
+add_test(NAME int4c1e_check COMMAND $<TARGET_FILE:int4c1e_check>)
+
 # A Fock build over all four two-electron paths: a benchmark, and the only
 # check that runs any of them under OpenMP.  Registered at a small size;
 # `fock_bench <nwaters> <d:0|1>` scales it up for measurement.

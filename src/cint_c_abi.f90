@@ -96,6 +96,7 @@ module cint_c_abi
                               int1e_nuc_cart, int1e_nuc_sph
    use cint_gen_intor1, only: int1e_kin_cart, int1e_kin_sph
    use cint_2e,         only: int2e_cart, int2e_sph
+   use cint_4c1e,       only: int4c1e_cart, int4c1e_sph
    use cint_3c2e,       only: int3c2e_cart, int3c2e_sph, &
                               int2c2e_cart, int2c2e_sph
    use cint_gen_grad2,  only: int2e_ip1_cart, int2e_ip1_sph
@@ -1166,6 +1167,114 @@ contains
       hv = int2e_sph(pout, d, fshls, patm, natm, pbas, nbas, penv, ws)
       ret = merge(1_c_int, 0_c_int, hv)
    end function c2_int2e_sph
+
+   ! int4c1e_cart, 4 shells, 1 component(s)
+   function c_int4c1e_cart(out, dims, shls, atm, natm, bas, nbas, env, opt, &
+                            cache) result(ret) bind(C, name="int4c1e_cart")
+      type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
+      integer(c_int), value :: natm, nbas
+      integer(c_int)        :: ret
+      integer,        pointer :: pshls(:), patm(:), pbas(:)
+      real(c_double), pointer :: pout(:), penv(:)
+      integer :: d(0:3), fshls(0:3), i, n
+      logical :: hv
+      call c_f_pointer(shls, pshls, [4])
+      call c_f_pointer(atm,  patm,  [ATM_SLOTS*natm])
+      call c_f_pointer(bas,  pbas,  [BAS_SLOTS*nbas])
+      fshls = 0
+      d = 1
+      do i = 1, 4
+         fshls(i-1) = pshls(i)
+         d(i-1) = cint_cgto_cart(fshls(i-1), pbas)
+      end do
+      n = product(d)
+      call c_f_pointer(out, pout, [n])
+      call c_f_pointer(env, penv, [env_len(pshls, 4, pbas, nbas)])
+      call bind_opt(opt)
+      hv = int4c1e_cart(pout, d, fshls, patm, natm, pbas, nbas, penv, ws)
+      ret = merge(1_c_int, 0_c_int, hv)
+   end function c_int4c1e_cart
+
+   ! the CINT2 spelling of the same thing: no dims, no cache
+   function c2_int4c1e_cart(buf, shls, atm, natm, bas, nbas, env, opt) result(ret) &
+         bind(C, name="cint4c1e_cart")
+      type(c_ptr),    value :: buf, shls, atm, bas, env, opt
+      integer(c_int), value :: natm, nbas
+      integer(c_int)        :: ret
+      integer,        pointer :: pshls(:), patm(:), pbas(:)
+      real(c_double), pointer :: pout(:), penv(:)
+      integer :: d(0:3), fshls(0:3), i, n
+      logical :: hv
+      call c_f_pointer(shls, pshls, [4])
+      call c_f_pointer(atm,  patm,  [ATM_SLOTS*natm])
+      call c_f_pointer(bas,  pbas,  [BAS_SLOTS*nbas])
+      fshls = 0
+      d = 1
+      do i = 1, 4
+         fshls(i-1) = pshls(i)
+         d(i-1) = cint_cgto_cart(fshls(i-1), pbas)
+      end do
+      n = product(d)
+      call c_f_pointer(buf, pout, [n])
+      call c_f_pointer(env, penv, [env_len(pshls, 4, pbas, nbas)])
+      call bind_opt(opt)
+      hv = int4c1e_cart(pout, d, fshls, patm, natm, pbas, nbas, penv, ws)
+      ret = merge(1_c_int, 0_c_int, hv)
+   end function c2_int4c1e_cart
+
+   ! int4c1e_sph, 4 shells, 1 component(s)
+   function c_int4c1e_sph(out, dims, shls, atm, natm, bas, nbas, env, opt, &
+                            cache) result(ret) bind(C, name="int4c1e_sph")
+      type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
+      integer(c_int), value :: natm, nbas
+      integer(c_int)        :: ret
+      integer,        pointer :: pshls(:), patm(:), pbas(:)
+      real(c_double), pointer :: pout(:), penv(:)
+      integer :: d(0:3), fshls(0:3), i, n
+      logical :: hv
+      call c_f_pointer(shls, pshls, [4])
+      call c_f_pointer(atm,  patm,  [ATM_SLOTS*natm])
+      call c_f_pointer(bas,  pbas,  [BAS_SLOTS*nbas])
+      fshls = 0
+      d = 1
+      do i = 1, 4
+         fshls(i-1) = pshls(i)
+         d(i-1) = cint_cgto_spheric(fshls(i-1), pbas)
+      end do
+      n = product(d)
+      call c_f_pointer(out, pout, [n])
+      call c_f_pointer(env, penv, [env_len(pshls, 4, pbas, nbas)])
+      call bind_opt(opt)
+      hv = int4c1e_sph(pout, d, fshls, patm, natm, pbas, nbas, penv, ws)
+      ret = merge(1_c_int, 0_c_int, hv)
+   end function c_int4c1e_sph
+
+   ! the CINT2 spelling of the same thing: no dims, no cache
+   function c2_int4c1e_sph(buf, shls, atm, natm, bas, nbas, env, opt) result(ret) &
+         bind(C, name="cint4c1e_sph")
+      type(c_ptr),    value :: buf, shls, atm, bas, env, opt
+      integer(c_int), value :: natm, nbas
+      integer(c_int)        :: ret
+      integer,        pointer :: pshls(:), patm(:), pbas(:)
+      real(c_double), pointer :: pout(:), penv(:)
+      integer :: d(0:3), fshls(0:3), i, n
+      logical :: hv
+      call c_f_pointer(shls, pshls, [4])
+      call c_f_pointer(atm,  patm,  [ATM_SLOTS*natm])
+      call c_f_pointer(bas,  pbas,  [BAS_SLOTS*nbas])
+      fshls = 0
+      d = 1
+      do i = 1, 4
+         fshls(i-1) = pshls(i)
+         d(i-1) = cint_cgto_spheric(fshls(i-1), pbas)
+      end do
+      n = product(d)
+      call c_f_pointer(buf, pout, [n])
+      call c_f_pointer(env, penv, [env_len(pshls, 4, pbas, nbas)])
+      call bind_opt(opt)
+      hv = int4c1e_sph(pout, d, fshls, patm, natm, pbas, nbas, penv, ws)
+      ret = merge(1_c_int, 0_c_int, hv)
+   end function c2_int4c1e_sph
 
    ! int3c2e_cart, 3 shells, 1 component(s)
    function c_int3c2e_cart(out, dims, shls, atm, natm, bas, nbas, env, opt, &

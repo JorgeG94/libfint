@@ -70,6 +70,8 @@ if(LIBFINT_BUILD_TESTS)
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fp-model=precise")
   endif()
 
+  # int4c1e_check compares against it; upstream leaves it off by default
+  set(WITH_4C1E ON CACHE BOOL "" FORCE)
   add_subdirectory(extern/libcint EXCLUDE_FROM_ALL)
   enable_testing()
   add_subdirectory(test)
