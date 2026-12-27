@@ -54,6 +54,7 @@ jobs:
         python3 scripts/hgp/generate.py         --lmax 2        --root .
         python3 scripts/hgp/generate.py         --lmax 1 --grad --root .
         python3 scripts/grad4/generate.py                       --root .
+        python3 scripts/g2e_unrolled_to_lanes.py                --root .
 
     - name: The tree must be unchanged
       run: |
