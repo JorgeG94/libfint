@@ -17,8 +17,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cartorder import ORDERS
-from hgp.emit import ClassPlan, emit_class_file, cname, class_code, \
-                     GradClassPlan, emit_grad_kernel
+from hgp.emit import cname, class_code, GradClassPlan, emit_grad_kernel
+from hgp.lanes import LanePlan, emit_class_file, class_lanes, LANES
 from hgp.kinds import KIND_RANK, KIND_LMAX
 
 
@@ -72,7 +72,7 @@ def main():
         plans = [GradClassPlan(k, order=args.order) for k in classes]
     else:
         classes = canonical_classes(args.lmax, not args.no_L)
-        plans = [ClassPlan(k, order=args.order) for k in classes]
+        plans = [LanePlan(k, order=args.order) for k in classes]
     for p in plans:
         print(p.summary(), file=sys.stderr)
     if args.summary:
@@ -112,7 +112,7 @@ def main():
         o.append(f"   use {n}_m, only: {n}")
     o.append("   implicit none")
     o.append("   private")
-    o.append(f"   public :: hgp_{tag}kernel, hgp_{tag}has_class")
+    o.append(f"   public :: hgp_{tag}kernel, hgp_{tag}has_class" + ("" if args.grad else ", hgp_lanes"))
     lmax = max(KIND_LMAX[x] for k in classes for x in k)
     o.append(f"   integer, parameter, public :: HGP_LMAX = {lmax}")
     o.append("   ! Kind ranks, the digits of the class code: s, p, L, d.")
@@ -133,18 +133,46 @@ def main():
     o.append("      end select")
     o.append(f"   end function hgp_{tag}has_class")
     o.append("")
-    o.append(f"   subroutine hgp_{tag}kernel(code, nbra, ncb, bp, kab, nket, nck, kp, kcd, &")
-    o.append("                         ab, cd, cutoff, res, any)")
-    o.append("      integer,  intent(in)  :: code, nbra, ncb, nket, nck")
-    o.append(f"      real(dp), intent(in)  :: bp({11 if args.grad else 10}, nbra), kab(*)")
-    o.append(f"      real(dp), intent(in)  :: kp({11 if args.grad else 10}, nket), kcd(*), ab(3), cd(3), cutoff")
-    o.append("      real(dp), intent(out) :: res(*)")
-    o.append("      logical,  intent(out) :: any")
-    o.append("      select case (code)")
-    for k in classes:
-        o.append(f"      case ({class_code(k)})")
-        o.append(f"         call hgp_{tag}{cname(k)}(nbra, ncb, bp, kab, nket, nck, kp, kcd, &")
-        o.append("                             ab, cd, cutoff, res, any)")
+    if args.grad:
+        o.append(f"   subroutine hgp_{tag}kernel(code, nbra, ncb, bp, kab, nket, nck, kp, kcd, &")
+        o.append("                         ab, cd, cutoff, res, any)")
+        o.append("      integer,  intent(in)  :: code, nbra, ncb, nket, nck")
+        o.append(f"      real(dp), intent(in)  :: bp(11, nbra), kab(*)")
+        o.append(f"      real(dp), intent(in)  :: kp(11, nket), kcd(*), ab(3), cd(3), cutoff")
+        o.append("      real(dp), intent(out) :: res(*)")
+        o.append("      logical,  intent(out) :: any")
+        o.append("      select case (code)")
+        for k in classes:
+            o.append(f"      case ({class_code(k)})")
+            o.append(f"         call hgp_{tag}{cname(k)}(nbra, ncb, bp, kab, nket, nck, kp, kcd, &")
+            o.append("                             ab, cd, cutoff, res, any)")
+    else:
+        o.append("   ! How many ket primitives a class wants side by side.")
+        o.append("   pure integer function hgp_lanes(code) result(n)")
+        o.append("      integer, intent(in) :: code")
+        o.append("      select case (code)")
+        for k in classes:
+            if class_lanes(k) != LANES:
+                o.append(f"      case ({class_code(k)})")
+                o.append(f"         n = {class_lanes(k)}")
+        o.append("      case default")
+        o.append(f"         n = {LANES}")
+        o.append("      end select")
+        o.append("   end function hgp_lanes")
+        o.append("")
+        o.append("   subroutine hgp_kernel(code, nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &")
+        o.append("                         ab, cd, cutoff, sph, res, any)")
+        o.append("      integer,  intent(in)  :: code, nbra, ncb, nkb, nck")
+        o.append("      real(dp), intent(in)  :: bp(nbra, 6), kab(*)")
+        o.append("      real(dp), intent(in)  :: kp(*), emin(nkb), kcd(*), ab(3), cd(3), cutoff")
+        o.append("      logical,  intent(in)  :: sph")
+        o.append("      real(dp), intent(out) :: res(*)")
+        o.append("      logical,  intent(out) :: any")
+        o.append("      select case (code)")
+        for k in classes:
+            o.append(f"      case ({class_code(k)})")
+            o.append(f"         call hgp_{cname(k)}(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &")
+            o.append("                       ab, cd, cutoff, sph, res, any)")
     o.append("      case default")
     o.append("         error stop 'cint_hgp_kernels: no kernel for this class'")
     o.append("      end select")

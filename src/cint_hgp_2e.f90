@@ -18,35 +18,29 @@
 ! earlier ones -- which is the difference between this and the rotated-axis
 ! d classes that lost to Rys on table lookups.
 !
+! Ket primitives go through the vertical recurrence in lanes, blocks of VL
+! side by side, and the transfers and the spherical transform run over
+! whichever pair they do not touch, so all of it is SIMD.
+!
 ! Same shell-quartet interface as int2e_cart, L shells included.  It is a
 ! different algorithm from Rys and so cannot be bit-identical; hgp_check
 ! holds it to the Rys path at a documented tolerance.
 !
 module cint_hgp_2e
    use cint_const, only: dp
-   use cint_bas, only: cint_len_cart, cint_bas_is_sp, &
-                       ATOM_OF, ANG_OF, NPRIM_OF, NCTR_OF, PTR_EXP, PTR_COEFF, &
-                       PTR_COORD, ATM_SLOTS, BAS_SLOTS, NF_SP
-   use cint_g1e, only: cint_common_fac_sp
-   use cint_envs, only: PTR_EXPCUTOFF, EXPCUTOFF, MIN_EXPCUTOFF
-   use cint_tab_cart2sph, only: g_trans_cart2sph
+   use cint_bas, only: ANG_OF, BAS_SLOTS, cint_bas_is_sp
    use cint_workspace, only: cint_ws
-   use cint_hgp_kernels, only: hgp_kernel, hgp_has_class, HGP_LMAX, &
-                               HGP_KIND_S, HGP_KIND_P, HGP_KIND_L, HGP_KIND_D
+   use cint_rotaxis_lanes, only: VL
+   use cint_pair_lanes, only: shell_t, load_shells, zero_block, prim_pairs, pair_weights, &
+                              NF_KIND, KIND_D
+   use cint_hgp_kernels, only: hgp_kernel, hgp_has_class, hgp_lanes, HGP_LMAX
    implicit none
    private
 
    public :: int2e_hgp_cart, int2e_hgp_sph, hgp_supported
 
-   ! Start of each l's block in g_trans_cart2sph, as cint_cart2sph has it.
-   integer, parameter :: C2S_OFFSET(0:15) = [ &
-      0, 1, 10, 40, 110, 245, 476, 840, 1380, 2145, 3190, 4576, 6370, 8645, 11480, 14960 ]
-
-   type shell_t
-      integer  :: l, nprim, nctr, pe, pc, rank, ntype
-      logical  :: sp
-      real(dp) :: r(3)
-   end type shell_t
+   real(dp), parameter :: PI = 3.14159265358979323846_dp
+   real(dp), parameter :: TWO_PI_52 = 2.0_dp * PI**2 * sqrt(PI)
 
 contains
 
@@ -68,7 +62,7 @@ contains
       real(dp), intent(in)    :: env(0:)
       type(cint_ws), intent(inout) :: ws
       logical :: has_value
-      has_value = hgp_drv(out, dims, shls, atm, natm, bas, nbas, env, .false.)
+      has_value = hgp_drv(out, dims, shls, atm, bas, env, .false.)
    end function int2e_hgp_cart
 
    function int2e_hgp_sph(out, dims, shls, atm, natm, bas, nbas, env, ws) result(has_value)
@@ -78,293 +72,221 @@ contains
       real(dp), intent(in)    :: env(0:)
       type(cint_ws), intent(inout) :: ws
       logical :: has_value
-      has_value = hgp_drv(out, dims, shls, atm, natm, bas, nbas, env, .true.)
+      has_value = hgp_drv(out, dims, shls, atm, bas, env, .true.)
    end function int2e_hgp_sph
 
    ! ---------------------------------------------------------------------
+   !
+   ! From here down the caller's arrays are assumed-size, so that no index is
+   ! multiplied by a stride.  An actual argument that is contiguous, as every
+   ! one is in practice, is passed on as it is.
 
-   function hgp_drv(out, dims, shls, atm, natm, bas, nbas, env, sph) result(has_value)
-      real(dp), intent(inout) :: out(0:)
-      integer,  intent(in)    :: dims(0:), shls(0:), natm, nbas
-      integer,  intent(in)    :: atm(0:), bas(0:)
-      real(dp), intent(in)    :: env(0:)
+   function hgp_drv(out, dims, shls, atm, bas, env, sph) result(has_value)
+      real(dp), intent(inout) :: out(0:*)
+      integer,  intent(in)    :: dims(0:3), shls(0:3)
+      integer,  intent(in)    :: atm(0:*), bas(0:*)
+      real(dp), intent(in)    :: env(0:*)
       logical,  intent(in)    :: sph
       logical :: has_value
 
       type(shell_t) :: sh(0:3)
-      integer  :: x, ia, pr, ncomp_out(0:3), dim(0:3), i, j, k, l
       real(dp) :: cutoff
+      integer  :: a, b, c, d, t, npb, npk
 
-      do x = 0, 3
-         sh(x)%l     = bas(BAS_SLOTS*shls(x) + ANG_OF)
-         sh(x)%nprim = bas(BAS_SLOTS*shls(x) + NPRIM_OF)
-         sh(x)%nctr  = bas(BAS_SLOTS*shls(x) + NCTR_OF)
-         sh(x)%pe    = bas(BAS_SLOTS*shls(x) + PTR_EXP)
-         sh(x)%pc    = bas(BAS_SLOTS*shls(x) + PTR_COEFF)
-         sh(x)%sp    = cint_bas_is_sp(shls(x), bas)
-         ia = bas(BAS_SLOTS*shls(x) + ATOM_OF)
-         pr = atm(ATM_SLOTS*ia + PTR_COORD)
-         sh(x)%r = env(pr:pr+2)
-         sh(x)%ntype = 1
-         if (sh(x)%sp) then
-            sh(x)%ntype = 2
-            sh(x)%rank = HGP_KIND_L
-            ncomp_out(x) = NF_SP
-         else
-            select case (sh(x)%l)
-            case (0); sh(x)%rank = HGP_KIND_S
-            case (1); sh(x)%rank = HGP_KIND_P
-            case (2); sh(x)%rank = HGP_KIND_D
-            case default
-               error stop "cint_hgp_2e: angular momentum beyond the generated kernels"
-            end select
-            if (sph) then
-               ncomp_out(x) = 2*sh(x)%l + 1
-            else
-               ncomp_out(x) = cint_len_cart(sh(x)%l)
-            end if
-         end if
-         dim(x) = ncomp_out(x) * sh(x)%nctr
-      end do
+      call load_shells(shls, atm, bas, env, HGP_LMAX, sh, cutoff)
 
-      if (env(PTR_EXPCUTOFF) == 0.0_dp) then
-         cutoff = EXPCUTOFF
-      else
-         cutoff = max(MIN_EXPCUTOFF, env(PTR_EXPCUTOFF)) + 1.0_dp
+      ! Canonical order: the higher kind first in each pair, which is the
+      ! direction the transfers run, and the higher pair first.
+      a = 0; b = 1; c = 2; d = 3
+      if (sh(a)%rank < sh(b)%rank) then
+         a = 1; b = 0
       end if
-
-      call one_block(out, dims, sh, ncomp_out, env, cutoff, sph, has_value)
-      if (.not. has_value) then
-         do l = 0, dim(3) - 1
-            do k = 0, dim(2) - 1
-               do j = 0, dim(1) - 1
-                  do i = 0, dim(0) - 1
-                     out(i + dims(0)*(j + dims(1)*(k + dims(2)*l))) = 0.0_dp
-                  end do
-               end do
-            end do
-         end do
+      if (sh(c)%rank < sh(d)%rank) then
+         c = 3; d = 2
       end if
+      npb = sh(a)%nprim*sh(b)%nprim
+      npk = sh(c)%nprim*sh(d)%nprim
+      t = (4*sh(a)%rank + sh(b)%rank) - (4*sh(c)%rank + sh(d)%rank)
+      ! two equal pairs may go either way round: the fewer blocks the better
+      if (t == 0) t = ((npb + VL - 1)/VL)*npk - ((npk + VL - 1)/VL)*npb
+      if (t < 0) then
+         t = a; a = c; c = t
+         t = b; b = d; d = t
+         t = npb; npb = npk; npk = t
+      end if
+      call quartet(out, dims, [a, b, c, d], sh(a), sh(b), sh(c), sh(d), env, cutoff, sph, &
+                   sh(a)%ntype*sh(b)%ntype, sh(a)%nctr*sh(b)%nctr, npb, &
+                   sh(c)%ntype*sh(d)%ntype, sh(c)%nctr*sh(d)%nctr, npk, has_value)
+      if (.not. has_value) call zero_block(out, dims, sh, sph)
    end function hgp_drv
 
-   ! The quartet in canonical order -- the higher kind first in each pair,
-   ! which is the direction the transfers run -- then scattered back.
-   subroutine one_block(out, dims, sh, ncomp_out, env, cutoff, sph, has_value)
-      real(dp), intent(inout) :: out(0:)
-      integer,  intent(in)    :: dims(0:)
-      type(shell_t), intent(in) :: sh(0:3)
-      integer,  intent(in)    :: ncomp_out(0:3)
-      real(dp), intent(in)    :: env(0:), cutoff
+   ! Split off so that the automatic arrays take their sizes from the
+   ! canonical quartet (ab|cd): nt type pairs, nc contraction pairs and np
+   ! primitive pairs, for the bra (b) and the ket (k).
+   subroutine quartet(out, dims, perm, a, b, c, d, env, cutoff, sph, &
+                      ntb, ncb, npb, ntk, nck, npk, has_value)
+      real(dp), intent(inout) :: out(0:*)
+      integer,  intent(in)    :: dims(0:3), perm(0:3)
+      type(shell_t), intent(in) :: a, b, c, d
+      real(dp), intent(in)    :: env(0:*)
+      real(dp), intent(in)    :: cutoff
       logical,  intent(in)    :: sph
+      integer,  intent(in)    :: ntb, ncb, npb, ntk, nck, npk
       logical,  intent(out)   :: has_value
 
-      integer  :: perm(0:3), m, t, code
-      integer  :: nf(0:3), nout(0:3), nctr(0:3), rk(0:3)
-      real(dp) :: ab(3), cd(3), tmat(6, 6), fc(0:3, 0:9)
-      integer  :: nbra, nket, ncb, nck, ncomp, ncol, nb, na, npb, npk
-      integer  :: ia, ib, ic, id, cca, ccb, ccc, ccd, ostr(0:3)
-      integer  :: sa, sb, sc, sd, oa, ob, oc, od, xd, yc, tb, ub, uc, ud, t0
-      real(dp) :: fb, fcc, fd
+      real(dp) :: bp(6*npb), kab(npb*ntb*ncb)
+      real(dp) :: kp(8*(npk + VL - 1)), emin(npk), kcd((npk + VL - 1)*ntk*nck)
+      ! the kernel leaves the ket components in columns of whole lanes
+      real(dp) :: blk((NF_KIND(c%rank)*NF_KIND(d%rank) + VL - 1)*NF_KIND(a%rank)*NF_KIND(b%rank)*ncb*nck)
+      integer  :: rk(0:3), nf(0:3), nbra, nket, nl, code, ld, lb
 
-      perm = [0, 1, 2, 3]
-      rk = sh%rank
-      if (rk(perm(0)) < rk(perm(1))) call iswap(perm(0), perm(1))
-      if (rk(perm(2)) < rk(perm(3))) call iswap(perm(2), perm(3))
-      if (rk(perm(0)) < rk(perm(2)) .or. &
-          (rk(perm(0)) == rk(perm(2)) .and. rk(perm(1)) < rk(perm(3)))) then
-         call iswap(perm(0), perm(2))
-         call iswap(perm(1), perm(3))
-      end if
-      code = 0
-      do m = 0, 3
-         code = 10*code + rk(perm(m))
-         nctr(m) = sh(perm(m))%nctr
-         nout(m) = ncomp_out(perm(m))
-         if (sh(perm(m))%sp) then
-            nf(m) = NF_SP
-            fc(m, 0) = cint_common_fac_sp(0)
-            fc(m, 1:3) = cint_common_fac_sp(1)
-         else
-            nf(m) = cint_len_cart(sh(perm(m))%l)
-            fc(m, 0:nout(m)-1) = cint_common_fac_sp(sh(perm(m))%l)
-         end if
-      end do
+      has_value = .false.
+      rk = [a%rank, b%rank, c%rank, d%rank]
+      code = 1000*rk(0) + 100*rk(1) + 10*rk(2) + rk(3)
       if (.not. hgp_has_class(code)) then
          error stop "cint_hgp_2e: quartet beyond the generated classes"
       end if
 
-      ab = sh(perm(0))%r - sh(perm(1))%r
-      cd = sh(perm(2))%r - sh(perm(3))%r
-      ncb = nctr(0)*nctr(1)
-      nck = nctr(2)*nctr(3)
-      npb = sh(perm(0))%nprim * sh(perm(1))%nprim
-      npk = sh(perm(2))%nprim * sh(perm(3))%nprim
-      ncomp = nf(0)*nf(1)*nf(2)*nf(3)
-      ncol  = ncb*nck
-      call body(sh(perm(0))%ntype*sh(perm(1))%ntype*ncb, npb, &
-                sh(perm(2))%ntype*sh(perm(3))%ntype*nck, npk, ncomp*ncol)
+      call bra_pairs(a, b, env, cutoff, npb, bp, kab, nbra)
+      if (nbra == 0) return
+      nl = hgp_lanes(code)
+      call ket_pairs(c, d, a%r, env, cutoff, npk, nl, kp, emin, kcd, nket)
+      if (nket == 0) return
 
-   contains
+      call hgp_kernel(code, nbra, ncb, bp, kab, (nket + nl - 1)/nl, nck, kp, emin, kcd, &
+                      a%r - b%r, c%r - d%r, cutoff, sph, blk, has_value)
+      if (.not. has_value) return
 
-      ! Split off so the automatic arrays take their sizes from the quartet.
-      subroutine body(wb, npb, wk, npk, nblk)
-         integer, intent(in) :: wb, npb, wk, npk, nblk
-         real(dp) :: bp(10, npb), kab(wb, npb), kp(10, npk), kcd(wk, npk)
-         real(dp) :: blk(nblk), work(nblk)
+      nf = NF_KIND(rk)
+      lb = VL*((nf(2)*nf(3) + VL - 1)/VL)*nf(0)*nf(1)
+      if (sph) where (rk == KIND_D) nf = 5
+      ld = VL*((nf(2)*nf(3) + VL - 1)/VL)
+      call scatter(blk, ld, lb, out, dims, perm, nf, [a%nctr, b%nctr, c%nctr, d%nctr])
+   end subroutine quartet
 
-         call bra_pairs(sh(perm(0)), sh(perm(1)), env, cutoff, bp, kab, nbra)
-         call bra_pairs(sh(perm(2)), sh(perm(3)), env, cutoff, kp, kcd, nket)
-         has_value = .false.
-         if (nbra == 0 .or. nket == 0) return
+   ! blk(ld, a + nf_a*b) per contraction, lb apart, the ket components c
+   ! fastest, to the caller's layout.  Canonical position m holds original
+   ! slot perm(m).
+   subroutine scatter(blk, ld, lb, out, dims, perm, nf, nctr)
+      real(dp), intent(in)  :: blk(0:*)
+      real(dp), intent(inout) :: out(0:*)
+      integer,  intent(in)  :: ld, lb, dims(0:3), perm(0:3), nf(0:3), nctr(0:3)
+      integer :: ostr(0:3), sa, sb, sc, sd, oa, ob, oc, od, n, m
+      integer :: ia, ib, ic, id, ca, cb, cc, cd
 
-         call hgp_kernel(code, nbra, ncb, bp, kab, nket, nck, kp, kcd, &
-                         ab, cd, cutoff, blk, has_value)
-         if (.not. has_value) return
-
-         ! Cartesian to spherical, per index; s, p and L need none.
-         nb = 1
-         na = nf(1)*nf(2)*nf(3)*ncol
-         do m = 0, 3
-            if (sph .and. nf(m) > 3 .and. .not. sh(perm(m))%sp) then
-               call c2s_matrix(sh(perm(m))%l, tmat)
-               call transform_index(blk, nb, nf(m), nout(m), na, tmat, work)
-            end if
-            nb = nb * nout(m)
-            if (m < 3) na = na / nf(m+1)
-         end do
-
-         ! THE SCATTER, walked component-then-contraction so that no index
-         ! needs a division.  Written the obvious way -- one flat loop per
-         ! slot, splitting the index back out with mod and / -- it costs
-         ! eight integer divisions per output element, and profiled inside a
-         ! Fock build this routine was the largest single item in the run,
-         ! larger than any integral kernel.  The strides and the
-         ! normalisation products are carried down the nest instead.
-         ostr(0) = 1
-         ostr(1) = dims(0)
-         ostr(2) = dims(0)*dims(1)
-         ostr(3) = dims(0)*dims(1)*dims(2)
-         sa = ostr(perm(0)); sb = ostr(perm(1))
-         sc = ostr(perm(2)); sd = ostr(perm(3))
-         do ccd = 0, nctr(3) - 1
-            ud = nctr(2)*ccd
-            do id = 0, nout(3) - 1
-               od = (id + nout(3)*ccd)*sd
-               xd = nout(2)*id
-               fd = fc(3, id)
-               do ccc = 0, nctr(2) - 1
-                  uc = nctr(1)*(ccc + ud)
-                  do ic = 0, nout(2) - 1
-                     oc = od + (ic + nout(2)*ccc)*sc
-                     yc = nout(1)*(ic + xd)
-                     fcc = fd*fc(2, ic)
-                     do ccb = 0, nctr(1) - 1
-                        ub = nctr(0)*(ccb + uc)
-                        do ib = 0, nout(1) - 1
-                           ob = oc + (ib + nout(1)*ccb)*sb
-                           tb = nout(0)*(ib + yc)
-                           fb = fcc*fc(1, ib)
-                           do cca = 0, nctr(0) - 1
-                              t0 = tb + nb*(cca + ub)
-                              oa = ob + nout(0)*cca*sa
-                              do ia = 0, nout(0) - 1
-                                 out(oa + ia*sa) = blk(t0 + ia + 1)*fb*fc(0, ia)
+      ostr(0) = 1
+      ostr(1) = dims(0)
+      ostr(2) = dims(0)*dims(1)
+      ostr(3) = dims(0)*dims(1)*dims(2)
+      sa = ostr(perm(0)); sb = ostr(perm(1))
+      sc = ostr(perm(2)); sd = ostr(perm(3))
+      m = 0
+      do cd = 0, nctr(3) - 1
+         do cc = 0, nctr(2) - 1
+            do cb = 0, nctr(1) - 1
+               do ca = 0, nctr(0) - 1
+                  n = m
+                  do ib = 0, nf(1) - 1
+                     ob = cc*nf(2)*sc + cd*nf(3)*sd + (ib + nf(1)*cb)*sb
+                     do ia = 0, nf(0) - 1
+                        oa = ob + (ia + nf(0)*ca)*sa
+                        do id = 0, nf(3) - 1
+                           od = oa + id*sd
+                           select case (nf(2))
+                           case (5)
+                              out(od) = blk(n); out(od + sc) = blk(n+1); out(od + 2*sc) = blk(n+2)
+                              out(od + 3*sc) = blk(n+3); out(od + 4*sc) = blk(n+4)
+                           case (4)
+                              out(od) = blk(n); out(od + sc) = blk(n+1)
+                              out(od + 2*sc) = blk(n+2); out(od + 3*sc) = blk(n+3)
+                           case default
+                              oc = od
+                              do ic = 0, nf(2) - 1
+                                 out(oc) = blk(n + ic)
+                                 oc = oc + sc
                               end do
-                           end do
+                           end select
+                           n = n + nf(2)
                         end do
+                        n = n + ld - nf(2)*nf(3)
                      end do
                   end do
-               end do
-            end do
-         end do
-      end subroutine body
-   end subroutine one_block
-
-   pure subroutine iswap(a, b)
-      integer, intent(inout) :: a, b
-      integer :: t
-      t = a; a = b; b = t
-   end subroutine iswap
-
-   ! One pair's primitive table.  Used for the ket as well: Q, QC and the
-   ! ket weight have exactly the shape P, PA and the bra weight have.
-   subroutine bra_pairs(sa, sb, env, cutoff, bp, kab, nbra)
-      type(shell_t), intent(in) :: sa, sb
-      real(dp), intent(in)  :: env(0:), cutoff
-      real(dp), intent(out) :: bp(10, *), kab(sa%ntype*sb%ntype*sa%nctr*sb%nctr, *)
-      integer,  intent(out) :: nbra
-      integer  :: ia, ib, ci, cj, ta, tb, ntt
-      real(dp) :: a, b, p, eab, rab2, ba(3)
-
-      ntt = sa%ntype * sb%ntype
-      ba = sb%r - sa%r
-      rab2 = sum(ba*ba)
-      nbra = 0
-      do ib = 0, sb%nprim - 1
-         b = env(sb%pe + ib)
-         do ia = 0, sa%nprim - 1
-            a = env(sa%pe + ia)
-            p = a + b
-            eab = a*b/p * rab2
-            if (eab > cutoff) cycle
-            nbra = nbra + 1
-            bp(1, nbra) = p
-            bp(2, nbra) = 0.5_dp/p
-            ! P - A = b (B - A)/p, and P itself for the P-Q difference
-            bp(3:5, nbra) = b*ba/p
-            bp(6:8, nbra) = sa%r + b*ba/p
-            bp(9, nbra) = exp(-eab)/p
-            bp(10, nbra) = eab
-            do cj = 0, sb%nctr - 1
-               do ci = 0, sa%nctr - 1
-                  do tb = 0, sb%ntype - 1
-                     do ta = 0, sa%ntype - 1
-                        kab(ta + sa%ntype*tb + ntt*(ci + sa%nctr*cj) + 1, nbra) = &
-                             env(sa%pc + (ta*sa%nctr + ci)*sa%nprim + ia) &
-                           * env(sb%pc + (tb*sb%nctr + cj)*sb%nprim + ib)
-                     end do
-                  end do
+                  m = m + lb
                end do
             end do
          end do
       end do
+   end subroutine scatter
+
+   ! The bra pair table, a column each over the pairs: p, 1/(2p), P - A and
+   ! mu R^2; and the weights.
+   subroutine bra_pairs(sa, sb, env, cutoff, np, bp, kab, nbra)
+      type(shell_t), intent(in) :: sa, sb
+      real(dp), intent(in)    :: env(0:*)
+      real(dp), intent(in)  :: cutoff
+      integer,  intent(in)  :: np
+      real(dp), intent(out) :: bp(*), kab(*)
+      integer,  intent(out) :: nbra
+      integer  :: i, n, ja(np+VL), jb(np+VL)
+      real(dp) :: a(np+VL), b(np+VL), rp(np+VL), eab(np+VL), w(np+VL), ba(3)
+
+      ba = sb%r - sa%r
+      call prim_pairs(sa, sb, env, sum(ba*ba), cutoff, n, ja, jb, a, b, rp, eab, w)
+      nbra = n
+      if (n == 0) return
+      !$omp simd
+      do i = 1, n
+         bp(i)       = a(i) + b(i)
+         bp(i + n)   = 0.5_dp*rp(i)
+         bp(i + 2*n) = b(i)*rp(i)*ba(1)
+         bp(i + 3*n) = b(i)*rp(i)*ba(2)
+         bp(i + 4*n) = b(i)*rp(i)*ba(3)
+         bp(i + 5*n) = eab(i)
+      end do
+      call pair_weights(sa, sb, env, n, ja, jb, w, n, kab)
    end subroutine bra_pairs
 
-   ! The (2l+1) x nf Cartesian-to-spherical block, in the leading corner.
-   subroutine c2s_matrix(l, tmat)
-      integer,  intent(in)  :: l
-      real(dp), intent(out) :: tmat(6, 6)
-      integer :: nf, nd, co, m, f
-      nf = cint_len_cart(l)
-      nd = 2*l + 1
-      co = C2S_OFFSET(l)
-      do m = 0, nd - 1
-         do f = 0, nf - 1
-            tmat(m + 1, f + 1) = g_trans_cart2sph(co + m*nf + f)
-         end do
-      end do
-   end subroutine c2s_matrix
+   ! The ket pair table, in columns whose length m is a whole number of
+   ! blocks of nl lanes: q, 1/(2q), Q - C and Q - A.  The lanes past nket
+   ! repeat the last primitive with no weight.  emin is the smallest nu R^2
+   ! in a block, which is what a bra primitive is screened against.
+   subroutine ket_pairs(sc, sd, ra, env, cutoff, np, nl, kp, emin, kcd, nket)
+      type(shell_t), intent(in) :: sc, sd
+      real(dp), intent(in)    :: env(0:*)
+      real(dp), intent(in)  :: ra(3), cutoff
+      integer,  intent(in)  :: np, nl
+      real(dp), intent(out) :: kp(*), emin(*), kcd(*)
+      integer,  intent(out) :: nket
+      integer  :: i, n, m, jc(np + VL), jd(np + VL)
+      real(dp) :: c(np + VL), d(np + VL), rq(np + VL), ecd(np + VL), w(np + VL), dc(3), ca(3), y
 
-   ! blk viewed as (nb, nin, na) becomes (nb, nout, na).
-   subroutine transform_index(blk, nb, nin, nout, na, tmat, work)
-      real(dp), intent(inout) :: blk(:)
-      integer,  intent(in)    :: nb, nin, nout, na
-      real(dp), intent(in)    :: tmat(6, 6)
-      real(dp), intent(inout) :: work(:)
-      integer :: ia, io, ii, ib
-      real(dp) :: acc
-      do ia = 0, na - 1
-         do io = 0, nout - 1
-            do ib = 0, nb - 1
-               acc = 0.0_dp
-               do ii = 0, nin - 1
-                  acc = acc + tmat(io + 1, ii + 1) * blk(ib + nb*(ii + nin*ia) + 1)
-               end do
-               work(ib + nb*(io + nout*ia) + 1) = acc
-            end do
-         end do
+      dc = sd%r - sc%r
+      ca = sc%r - ra
+      call prim_pairs(sc, sd, env, sum(dc*dc), cutoff, n, jc, jd, c, d, rq, ecd, w)
+      nket = n
+      if (n == 0) return
+      m = nl*((n + nl - 1)/nl)
+      do i = n + 1, m
+         c(i) = c(n); d(i) = d(n); rq(i) = rq(n); ecd(i) = ecd(n)
+         jc(i) = jc(n); jd(i) = jd(n); w(i) = 0.0_dp
       end do
-      blk(1:nb*nout*na) = work(1:nb*nout*na)
-   end subroutine transform_index
+      !$omp simd private(y)
+      do i = 1, m
+         y = d(i)*rq(i)
+         kp(i)       = c(i) + d(i)
+         kp(i + m)   = 0.5_dp*rq(i)
+         kp(i + 2*m) = y*dc(1)
+         kp(i + 3*m) = y*dc(2)
+         kp(i + 4*m) = y*dc(3)
+         kp(i + 5*m) = ca(1) + y*dc(1)
+         kp(i + 6*m) = ca(2) + y*dc(2)
+         kp(i + 7*m) = ca(3) + y*dc(3)
+         w(i) = TWO_PI_52*w(i)
+      end do
+      do i = 1, m/nl
+         emin(i) = minval(ecd(nl*(i-1)+1:nl*i))
+      end do
+      call pair_weights(sc, sd, env, m, jc, jd, w, m, kcd)
+   end subroutine ket_pairs
 
 end module cint_hgp_2e

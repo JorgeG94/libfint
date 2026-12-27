@@ -197,23 +197,3 @@ def grad_build(la, lb, lc, ld, order="lexicographic"):
                         targets.append(((ca, cb, cc_, cd_, axis),
                                         g.grad(ca, cb, cc_, cd_, axis)))
     return g, targets
-
-
-def build(la, lb, lc, ld, order="lexicographic"):
-    """Return (graph, vrr_roots, targets) for one plain class.
-
-    `targets` is the list of ((a,b,c,d) exponent tuples, node key) in
-    libcint's component order, i fastest.
-    """
-    g = Graph()
-    # the vertical part, over every [e0|f0] the transfers will need
-    vroots = [g.vrr(ce, cf, 0) for ce, cf in vrr_targets(la, lb, lc, ld)]
-    # the transfers
-    targets = []
-    for cd_ in cart_components(ld, order):
-        for cc_ in cart_components(lc, order):
-            for cb in cart_components(lb, order):
-                for ca in cart_components(la, order):
-                    targets.append(((ca, cb, cc_, cd_),
-                                    g.hrr_ket(ca, cb, cc_, cd_)))
-    return g, vroots, targets
