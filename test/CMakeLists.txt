@@ -208,6 +208,12 @@ target_link_libraries(hgp_grad_check cint fint fint_test_systems m)
 target_include_directories(hgp_grad_check PRIVATE ${PROJECT_BINARY_DIR}/include)
 add_test(NAME hgp_grad_check COMMAND $<TARGET_FILE:hgp_grad_check>)
 
+# The density-contracted gradient on four centres, against int2e_ip1 again.
+add_executable(grad4_check grad4_check.F90)
+target_link_libraries(grad4_check cint fint fint_test_systems m)
+target_include_directories(grad4_check PRIVATE ${PROJECT_BINARY_DIR}/include)
+add_test(NAME grad4_check COMMAND $<TARGET_FILE:grad4_check>)
+
 # The same path on a real molecule, validated by finite difference of the
 # energy rather than against another integral routine.
 add_executable(rotaxis_grad_molecule rotaxis_grad_molecule.F90)

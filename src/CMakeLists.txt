@@ -181,6 +181,14 @@ if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
   set_source_files_properties(cint_hgp_grad_2e.f90 PROPERTIES COMPILE_OPTIONS "-fstack-arrays")
 endif()
 
+# The density-contracted gradient on all four centres.
+include(${CMAKE_CURRENT_SOURCE_DIR}/grad4/kernels.cmake)
+list(APPEND cintFortranSrc cint_grad4_2e.f90 cint_grad4_kernels.f90 ${cintGrad4Src})
+if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+  set_source_files_properties(cint_grad4_2e.f90 ${cintGrad4Src} PROPERTIES
+                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize")
+endif()
+
 # The rotated-axis kernels, one file per class, listed by their generator.
 include(${CMAKE_CURRENT_SOURCE_DIR}/rotaxis/kernels.cmake)
 list(APPEND cintFortranSrc ${cintRotaxisSrc})

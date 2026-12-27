@@ -6,7 +6,7 @@ module cint_hgp_steps
    use cint_tab_cart2sph, only: g_trans_cart2sph
    implicit none
    private
-   public :: d_to_sph, flip
+   public :: d_to_sph, d_from_sph, flip
 
    ! Where the d block starts in g_trans_cart2sph, (m, f) at offset + 6 m + f.
    integer, parameter :: C2S_D = 10
@@ -42,6 +42,32 @@ contains
          end do
       end do
    end subroutine d_to_sph
+
+   ! d_to_sph's transpose, for a density: a(nb, 5, na) spreads out in place to
+   ! a(nb, 6, na), last column first.
+   subroutine d_from_sph(a, nb, na)
+      integer,  intent(in)    :: nb, na
+      real(dp), intent(inout) :: a(nb, *)
+      real(dp) :: c1, c2, c3, c4, s1, s2, s3, s4, s5
+      integer  :: i, k, m, n
+      c1 = g_trans_cart2sph(C2S_D + 1)
+      c2 = g_trans_cart2sph(C2S_D + 6*2 + 0)
+      c3 = g_trans_cart2sph(C2S_D + 6*2 + 5)
+      c4 = g_trans_cart2sph(C2S_D + 6*4 + 0)
+      do k = na - 1, 0, -1
+         m = 6*k; n = 5*k
+         !$omp simd private(s1, s2, s3, s4, s5)
+         do i = 1, nb
+            s1 = a(i, n+1); s2 = a(i, n+2); s3 = a(i, n+3); s4 = a(i, n+4); s5 = a(i, n+5)
+            a(i, m+1) = c2*s3 + c4*s5
+            a(i, m+2) = c1*s1
+            a(i, m+3) = c1*s4
+            a(i, m+4) = c2*s3 - c4*s5
+            a(i, m+5) = c1*s2
+            a(i, m+6) = c3*s3
+         end do
+      end do
+   end subroutine d_from_sph
 
    ! The transpose: the leading nr rows and n columns of a(lda, n) to
    ! b(ldb, nr), whose rows past n are zeroed.

@@ -158,6 +158,9 @@ operator, omega < 0, goes to Rys, and so do both signs in the gradients of §7b.
 
 ## 7b. Gradients
 
+For a gradient contracted with a density, use `doc/GRAD4.md`'s path instead: it
+covers d and is several times faster. What follows is the integrals themselves.
+
 `int2e_ip1_hgp_cart/sph` (module `cint_hgp_grad_2e`) compute d/dA in
 libcint's `int2e_ip1` sign and layout.
 
