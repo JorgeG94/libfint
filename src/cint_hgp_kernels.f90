@@ -161,179 +161,179 @@ contains
    end function hgp_lanes
 
    subroutine hgp_kernel(code, nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                         ab, cd, cutoff, sph, res, any)
+                         ab, cd, cutoff, ow, sph, res, any)
       integer,  intent(in)  :: code, nbra, ncb, nkb, nck
       real(dp), intent(in)  :: bp(nbra, 6), kab(*)
-      real(dp), intent(in)  :: kp(*), emin(nkb), kcd(*), ab(3), cd(3), cutoff
+      real(dp), intent(in)  :: kp(*), emin(nkb), kcd(*), ab(3), cd(3), cutoff, ow
       logical,  intent(in)  :: sph
       real(dp), intent(out) :: res(*)
       logical,  intent(out) :: any
       select case (code)
       case (3333)
          call hgp_dddd(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3332)
          call hgp_dddL(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3331)
          call hgp_dddp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3330)
          call hgp_ddds(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3322)
          call hgp_ddLL(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3321)
          call hgp_ddLp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3320)
          call hgp_ddLs(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3311)
          call hgp_ddpp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3310)
          call hgp_ddps(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3300)
          call hgp_ddss(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3232)
          call hgp_dLdL(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3231)
          call hgp_dLdp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3230)
          call hgp_dLds(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3222)
          call hgp_dLLL(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3221)
          call hgp_dLLp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3220)
          call hgp_dLLs(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3211)
          call hgp_dLpp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3210)
          call hgp_dLps(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3200)
          call hgp_dLss(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3131)
          call hgp_dpdp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3130)
          call hgp_dpds(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3122)
          call hgp_dpLL(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3121)
          call hgp_dpLp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3120)
          call hgp_dpLs(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3111)
          call hgp_dppp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3110)
          call hgp_dpps(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3100)
          call hgp_dpss(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3030)
          call hgp_dsds(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3022)
          call hgp_dsLL(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3021)
          call hgp_dsLp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3020)
          call hgp_dsLs(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3011)
          call hgp_dspp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3010)
          call hgp_dsps(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (3000)
          call hgp_dsss(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2222)
          call hgp_LLLL(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2221)
          call hgp_LLLp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2220)
          call hgp_LLLs(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2211)
          call hgp_LLpp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2210)
          call hgp_LLps(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2200)
          call hgp_LLss(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2121)
          call hgp_LpLp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2120)
          call hgp_LpLs(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2111)
          call hgp_Lppp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2110)
          call hgp_Lpps(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2100)
          call hgp_Lpss(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2020)
          call hgp_LsLs(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2011)
          call hgp_Lspp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2010)
          call hgp_Lsps(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (2000)
          call hgp_Lsss(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (1111)
          call hgp_pppp(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (1110)
          call hgp_ppps(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (1100)
          call hgp_ppss(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (1010)
          call hgp_psps(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (1000)
          call hgp_psss(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case (0)
          call hgp_ssss(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, &
-                       ab, cd, cutoff, sph, res, any)
+                       ab, cd, cutoff, ow, sph, res, any)
       case default
          error stop 'cint_hgp_kernels: no kernel for this class'
       end select

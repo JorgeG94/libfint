@@ -26,7 +26,7 @@ program rotaxis_check
    use cint_bas, only: ATM_SLOTS, BAS_SLOTS, ANG_OF, NCTR_OF, NPRIM_OF, KAPPA_OF, PTR_EXP, PTR_COEFF, &
                        ATOM_OF, PTR_COORD, CHARGE_OF, KAPPA_SP_SHELL, &
                        cint_cgto_cart, cint_cgto_spheric, cint_gto_norm
-   use cint_envs, only: PTR_ENV_START
+   use cint_envs, only: PTR_ENV_START, PTR_RANGE_OMEGA
    use cint_workspace, only: cint_ws
    use cint_test_systems
    use cint_2e, only: int2e_cart, int2e_sph
@@ -154,6 +154,13 @@ contains
       call add_shell(2, 1, 3, 1, e3, reshape([0.2_dp, 0.5_dp, 0.4_dp], [3,1]), .false., envoff)
 
       call sweep(1, "Lshells")
+      ! long range, close to the full operator, and short range
+      env(PTR_RANGE_OMEGA) = 0.3_dp
+      call sweep(1, "Lshells, omega 0.3")
+      env(PTR_RANGE_OMEGA) = 5.0_dp
+      call sweep(1, "Lshells, omega 5")
+      env(PTR_RANGE_OMEGA) = -0.4_dp
+      call sweep(1, "Lshells, omega -0.4")
       deallocate(atm, bas, env)
    end subroutine l_shells
 

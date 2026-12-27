@@ -148,6 +148,14 @@ polynomial), no division per output element, and the normalisation folded
 into the pair weights. `cint_pair_lanes` has the parts the rotated-axis
 driver shares.
 
+## 7a. The attenuated operator
+
+`erf(omega r)/r`, `env(PTR_RANGE_OMEGA) > 0`, needs no other kernels: the reduced
+exponent `pq/(p+q)` becomes `pq/(p + q + pq/omega^2)` and the prefactor's
+`1/sqrt(p+q)` changes the same way, so replacing `1/(p+q)` wherever it stands is
+all there is to it. The rotated-axis energies do the same. The short-range
+operator, omega < 0, goes to Rys, and so do both signs in the gradients of §7b.
+
 ## 7b. Gradients
 
 `int2e_ip1_hgp_cart/sph` (module `cint_hgp_grad_2e`) compute d/dA in

@@ -9,12 +9,12 @@ module rotaxis_pppL_m
    public :: rotaxis_pppL
 contains
    ! (pp|pL)  L=4: 43 bra accumulators, 175 contracted products, 108 components
-   subroutine rotaxis_pppL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, gc, cutoff, &
+   subroutine rotaxis_pppL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, gc, cutoff, ow, &
                       res, any)
       integer,  intent(in)  :: nbra, ncb, nkb, nck, nket
       real(dp), intent(in)  :: bp(nbra, 5), kab(nbra, 1, ncb)
       real(dp), intent(in)  :: kp(VL, nkb, 6), emin(nkb), kcd(VL, nkb, 2, nck)
-      real(dp), intent(in)  :: gc(3), cutoff
+      real(dp), intent(in)  :: gc(3), cutoff, ow
       real(dp), intent(out) :: res(108, ncb, nck)
       logical,  intent(out) :: any
       real(dp) :: gk(5, ncb, nbra), s(VL, 43, ncb), v(224, ncb, nck)
@@ -56,7 +56,7 @@ contains
             p = bp(bq,1); za = bp(bq,3)
             !$omp simd private(x)
             do i = 1, VL
-               x = 1.0_dp/(p + kp(i,kb,1))
+               x = 1.0_dp/(p + kp(i,kb,1) + p*kp(i,kb,1)*ow)
                zq(i) = za - kp(i,kb,6)
                m2a(i) = p*kp(i,kb,1)*x
                tt(i) = m2a(i)*(r2(i) + zq(i)*zq(i))
