@@ -49,6 +49,7 @@ module libcint_fortran
     use cint_rotaxis_grad_2e, only: int2e_ip1_rotaxis_cart, int2e_ip1_rotaxis_sph, &
                                     rotaxis_grad_supported
     use cint_hgp_grad_2e, only: int2e_ip1_hgp_cart, int2e_ip1_hgp_sph, hgp_grad_supported
+    use cint_grad4_2e, only: int2e_grad4_cart, int2e_grad4_sph, grad4_supported
     use cint_envs,      only: cint_opt_t, PTR_GRIDS
     use cint_opt,       only: cint_del_optimizer
     use cint_g1e,       only: cint_all_1e_optimizer
@@ -211,6 +212,7 @@ module libcint_fortran
     public :: libcint_2e_ip1_rotaxis_cart, libcint_2e_ip1_rotaxis_sph
     public :: libcint_rotaxis_grad_supported
     public :: libcint_2e_ip1_hgp_cart, libcint_2e_ip1_hgp_sph, libcint_hgp_grad_supported
+    public :: libcint_2e_grad4_cart, libcint_2e_grad4_sph, libcint_grad4_supported
     public :: libcint_3c2e_sph, libcint_2c2e_sph
     public :: libcint_3c2e_cart, libcint_2c2e_cart
     public :: libcint_2e_ip1_cart, libcint_2e_ip1_sph
@@ -1638,6 +1640,66 @@ contains
         end do
         yes = hgp_grad_supported(fshls, fbas)
     end function libcint_hgp_grad_supported
+
+    !> The gradient of a shell quartet contracted with its density:
+    !> grad(:, x) = sum over the quartet of gam * d(ij|kl)/dR_x, for all four
+    !> centres x at once.
+    !>
+    !> gam is the quartet's block of the two-particle density, laid out as
+    !> libcint_2e_cart would lay out the integrals.  The derivative is the one
+    !> with respect to the centre, which is MINUS what int2e_ip1 has.  L
+    !> shells, spherical and Cartesian d shells and the attenuated operator
+    !> (LIBCINT_PTR_RANGE_OMEGA > 0) are covered; ask libcint_grad4_supported
+    !> first.  Returns 0, and a gradient of zero, for a quartet screened out.
+    function libcint_2e_grad4_cart(grad, gam, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: grad(3, 4)
+        real(dp), intent(in) :: gam(*)
+        integer(ip), intent(in) :: shls(4)
+        integer(ip), intent(in) :: natm, nbas
+        integer(ip), intent(in) :: atm(0:LIBCINT_ATM_SLOTS*natm - 1)
+        integer(ip), intent(in) :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        integer :: fshls(0:3), i, n, nenv
+        fshls = int(shls)
+        n = 1
+        do i = 0, 3
+            n = n*cint_cgto_cart(fshls(i), bas)
+        end do
+        nenv = env_extent_quartet(fshls, atm, natm, bas, nbas)
+        ret = merge(1_ip, 0_ip, int2e_grad4_cart(grad, gam(1:n), fshls, atm, natm, bas, nbas, env(1:nenv)))
+    end function libcint_2e_grad4_cart
+
+    function libcint_2e_grad4_sph(grad, gam, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: grad(3, 4)
+        real(dp), intent(in) :: gam(*)
+        integer(ip), intent(in) :: shls(4)
+        integer(ip), intent(in) :: natm, nbas
+        integer(ip), intent(in) :: atm(0:LIBCINT_ATM_SLOTS*natm - 1)
+        integer(ip), intent(in) :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        integer :: fshls(0:3), i, n, nenv
+        fshls = int(shls)
+        n = 1
+        do i = 0, 3
+            n = n*cint_cgto_spheric(fshls(i), bas)
+        end do
+        nenv = env_extent_quartet(fshls, atm, natm, bas, nbas)
+        ret = merge(1_ip, 0_ip, int2e_grad4_sph(grad, gam(1:n), fshls, atm, natm, bas, nbas, env(1:nenv)))
+    end function libcint_2e_grad4_sph
+
+    !> Cheap: it reads the four shells and omega, and copies nothing.
+    function libcint_grad4_supported(shls, bas, nbas, env) result(yes)
+        integer(ip), intent(in) :: shls(4)
+        integer(ip), intent(in) :: nbas
+        integer(ip), intent(in) :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
+        real(dp), intent(in) :: env(*)
+        logical :: yes
+        integer :: fshls(0:3)
+        fshls = int(shls)
+        yes = grad4_supported(fshls, bas, env(1:LIBCINT_PTR_ENV_START))
+    end function libcint_grad4_supported
 
     function libcint_2e_sph(buf, shls, atm, natm, bas, nbas, env, opt) result(ret)
         real(dp), intent(out) :: buf(*)

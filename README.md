@@ -70,6 +70,11 @@ Both are generated (`scripts/rotaxis_mmd/`, `scripts/hgp/`;
 cannot be bit-identical to anything: `rotaxis_check` and `hgp_check` hold them
 to the Rys path at 1e-12 scaled, and measure 5e-14.
 
+For a gradient, `libcint_2e_grad4_cart/sph` take a quartet's block of the
+two-particle density and return its contraction with the derivatives on all
+four centres, for the same shells. A Hartree-Fock gradient is four to eight
+times faster with it than through `int2e_ip1` (`doc/GRAD4.md`).
+
 ## Building
 
 With fpm:
