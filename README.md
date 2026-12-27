@@ -75,6 +75,13 @@ two-particle density and return its contraction with the derivatives on all
 four centres, for the same shells. A Hartree-Fock gradient is four to eight
 times faster with it than through `int2e_ip1` (`doc/GRAD4.md`).
 
+## Integrals libcint does not have, or has only in part
+
+| module procedure | what it is |
+|---|---|
+| `libcint_4c1e_cart/sph` | four shells at one point, `int4c1e`; libcint's is off by default and loses 1e-8 of a `(gg\|gg)` block |
+| `libcint_4c1e_ip1_cart/sph` | its derivative on the first centre |
+
 ## Building
 
 With fpm:

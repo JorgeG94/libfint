@@ -44,6 +44,7 @@ set(cintFortranSrc
   cint_1e_grids.f90
   cint_g2e_unrolled.f90
   cint_g2e.f90
+  cint_g4c1e.f90
   cint_2e.f90
   cint_pair_lanes.f90
   cint_rotaxis_2e.f90
@@ -72,6 +73,7 @@ set(cintFortranSrc
   cint_gen_int1e_grids1.f90
   cint_gen_int3c1e.f90
   cint_gen_a.f90
+  cint_4c1e.f90
   cint_3c1e.f90
   cint_opt.f90
   cint_breit_gauge.f90

@@ -72,7 +72,7 @@ module cint_envs
    ! abstract interface, because unlike f_gout this slot is chosen once in
    ! CINTinit_int2e_EnvVars from the angular momenta and never by a caller.
    ! Which 2D-recursion kernel a two-electron integral uses.
-   integer, parameter :: G0_COULOMB = 0, G0_F12 = 1
+   integer, parameter :: G0_COULOMB = 0, G0_F12 = 1, G0_DELTA = 2
 
    integer, parameter :: G2D4D_UNROLLED    = 1
    integer, parameter :: G2D4D_SR_UNROLLED = 2
@@ -326,7 +326,8 @@ contains
       integer,             intent(in) :: order
       type(cint_env_vars), intent(in) :: envs
       ok = opt%active .and. opt%order == order .and. opt%nbas == envs%nbas &
-           .and. all(opt%ng == envs%ng)
+           .and. all(opt%ng == envs%ng) &
+           .and. envs%g0_kind /= G0_DELTA   ! one root, so other strides
    end function cint_opt_usable
 
    ! Where this quartet's Cartesian index map sits in the cache.  The key is
