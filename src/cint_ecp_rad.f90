@@ -31,7 +31,7 @@
 module cint_ecp_rad
    use cint_const, only: dp
    use cint_bas, only: ANG_OF, NPRIM_OF, NCTR_OF, PTR_EXP, PTR_COEFF, BAS_SLOTS
-   use cint_ecp_num, only: ecp_sph_ine, ECP_SIM_ZERO, ECP_EXPCUTOFF, ECP_CUTOFF, &
+   use cint_ecp_num, only: ecp_sph_ine, ECP_SIM_ZERO, ECP_EXPCUTOFF, &
                            RADI_POWER
    use cint_ecp_ang, only: ecp_cache_3dfac, CART_POW_Y, CART_POW_Z
    use cint_bas, only: cint_len_cart
@@ -250,10 +250,15 @@ contains
    !> The parity stride in the innermost loop is not an optimisation. Terms
    !> where (lab + i) is odd integrate to zero over the sphere, so stepping by
    !> two skips exactly the ones the angular factor would multiply by nothing.
-   subroutine ecp_type1_rad_part(rad_all, lmax, k, aij, ur, rs, nrs, inc)
+   !>
+   !> `log_scale` is the exponent of the prefactor of the two Gaussians,
+   !> `-(ai*A**2 + aj*B**2)`.  It is added before exp is taken: for a steep pair
+   !> away from the ECP the two parts are huge and nearly cancel, and the
+   !> radial one alone overflows.
+   subroutine ecp_type1_rad_part(rad_all, lmax, k, aij, log_scale, ur, rs, nrs, inc)
       real(dp), intent(inout) :: rad_all(0:)
       integer, intent(in) :: lmax, nrs, inc
-      real(dp), intent(in) :: k, aij
+      real(dp), intent(in) :: k, aij, log_scale
       real(dp), intent(in) :: ur(0:), rs(0:)
 
       integer :: lmax1, lab, i, n
@@ -266,16 +271,12 @@ contains
       allocate (rur(0:nrs - 1), bval(0:nrs*lmax1 - 1), bess(0:lmax))
 
       kaij = k/(2.0_dp*aij)
-      fac = kaij*kaij*aij
+      fac = kaij*kaij*aij + log_scale
       do n = 0, nrs - 1
          tmp = rs(n*inc) - kaij
          tmp = fac - aij*tmp*tmp
-         ! Three ways to be negligible, and the first two are about the
-         ! arithmetic rather than the physics: exp(tmp) would overflow above
-         ! CUTOFF, and underflow below. The C's comment is that such points
-         ! are remote functions and dropping them costs no accuracy.
-         if (ur(n) == 0.0_dp .or. tmp > ECP_CUTOFF &
-             .or. tmp < -(ECP_EXPCUTOFF + 6.0_dp + 30.0_dp)) then
+         ! The sum is never positive, so only underflow is left to skip.
+         if (ur(n) == 0.0_dp .or. tmp < -(ECP_EXPCUTOFF + 6.0_dp + 30.0_dp)) then
             rur(n) = 0.0_dp
             bval(n*lmax1:n*lmax1 + lmax) = 0.0_dp
          else
