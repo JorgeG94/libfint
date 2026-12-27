@@ -126,87 +126,82 @@ contains
          call g0_2e_2d4d_unrolled_lanes(64*envs%li_ceil + 16*envs%lj_ceil + 4*envs%lk_ceil + envs%ll_ceil, &
                                         g, b, envs%rirj, envs%rkrl)
       else
-         k = VL*envs%g_size
-         call recur(VL*nr, envs%li_ceil + envs%lj_ceil, envs%lk_ceil + envs%ll_ceil, &
-                    VL*envs%g2d_ijmax, VL*envs%g2d_klmax, b(1,0,B10), b(1,0,B01), b(1,0,B00), &
-                    b(1,0,C00X), b(1,0,C0PX), .false., g)
-         call recur(VL*nr, envs%li_ceil + envs%lj_ceil, envs%lk_ceil + envs%ll_ceil, &
-                    VL*envs%g2d_ijmax, VL*envs%g2d_klmax, b(1,0,B10), b(1,0,B01), b(1,0,B00), &
-                    b(1,0,C00Y), b(1,0,C0PY), .false., g(1, envs%g_size))
-         call recur(VL*nr, envs%li_ceil + envs%lj_ceil, envs%lk_ceil + envs%ll_ceil, &
-                    VL*envs%g2d_ijmax, VL*envs%g2d_klmax, b(1,0,B10), b(1,0,B01), b(1,0,B00), &
-                    b(1,0,C00Z), b(1,0,C0PZ), .true., g(1, ow))
-         do i = 1, 3
-            call transfer_4d(envs, envs%rirj(i - 1), envs%rkrl(i - 1), g(1, (i - 1)*envs%g_size))
+         do i = 0, 2
+            call recur(VL*nr, envs%li_ceil + envs%lj_ceil, envs%lk_ceil + envs%ll_ceil, &
+                       VL*envs%g2d_ijmax, VL*envs%g2d_klmax, C00X + i, C0PX + i, b, &
+                       i == 2, VL*i*envs%g_size, g)
+            call transfer_4d(envs, envs%rirj(i), envs%rkrl(i), VL*i*envs%g_size, g)
          end do
       end if
       call gout(nf, nr, idx, g, t)
    end function rys_lanes
 
-   ! cint_g0_2e_2d for one direction, over n = lanes times roots.
-   pure subroutine recur(n, nmax, mmax, dn, dm, b10, b01, b00, c00, c0p, weighted, g)
-      integer,  intent(in) :: n, nmax, mmax, dn, dm
-      real(dp), intent(in), dimension(n) :: b10, b01, b00, c00, c0p
-      logical,  intent(in) :: weighted   ! g(1:n) holds the weights already
+   ! cint_g0_2e_2d for one direction, over n = lanes times roots; g starts
+   ! after og, and ic and ip say which columns of b are C00 and C0P.
+   subroutine recur(n, nmax, mmax, dn, dm, ic, ip, b, weighted, og, g)
+      integer,  intent(in) :: n, nmax, mmax, dn, dm, ic, ip, og
+      real(dp), intent(in) :: b(n, *)
+      logical,  intent(in) :: weighted   ! the weights are in g already
       real(dp), intent(inout) :: g(*)
       integer :: i, j, m, o
       if (.not. weighted) then
          do i = 1, n
-            g(i) = 1.0_dp
+            g(og + i) = 1.0_dp
          end do
       end if
       if (nmax > 0) then
          !$omp simd
          do i = 1, n
-            g(i + dn) = c00(i)*g(i)
+            g(og + i + dn) = b(i, ic)*g(og + i)
          end do
          do j = 1, nmax - 1
-            o = j*dn
+            o = og + j*dn
             !$omp simd
             do i = 1, n
-               g(i + o + dn) = c00(i)*g(i + o) + j*b10(i)*g(i + o - dn)
+               g(i + o + dn) = b(i, ic)*g(i + o) + j*b(i, B10)*g(i + o - dn)
             end do
          end do
       end if
       if (mmax == 0) return
       !$omp simd
       do i = 1, n
-         g(i + dm) = c0p(i)*g(i)
+         g(og + i + dm) = b(i, ip)*g(og + i)
       end do
       do m = 1, mmax - 1
-         o = m*dm
+         o = og + m*dm
          !$omp simd
          do i = 1, n
-            g(i + o + dm) = c0p(i)*g(i + o) + m*b01(i)*g(i + o - dm)
+            g(i + o + dm) = b(i, ip)*g(i + o) + m*b(i, B01)*g(i + o - dm)
          end do
       end do
       if (nmax == 0) return
       !$omp simd
       do i = 1, n
-         g(i + dn + dm) = c0p(i)*g(i + dn) + b00(i)*g(i)
+         g(og + i + dn + dm) = b(i, ip)*g(og + i + dn) + b(i, B00)*g(og + i)
       end do
       do m = 1, mmax - 1
-         o = m*dm + dn
+         o = og + m*dm + dn
          !$omp simd
          do i = 1, n
-            g(i + o + dm) = c0p(i)*g(i + o) + m*b01(i)*g(i + o - dm) + b00(i)*g(i + o - dn)
+            g(i + o + dm) = b(i, ip)*g(i + o) + m*b(i, B01)*g(i + o - dm) + b(i, B00)*g(i + o - dn)
          end do
       end do
       do m = 1, mmax
          do j = 1, nmax - 1
-            o = m*dm + j*dn
+            o = og + m*dm + j*dn
             !$omp simd
             do i = 1, n
-               g(i + o + dn) = c00(i)*g(i + o) + j*b10(i)*g(i + o - dn) + m*b00(i)*g(i + o - dm)
+               g(i + o + dn) = b(i, ic)*g(i + o) + j*b(i, B10)*g(i + o - dn) + m*b(i, B00)*g(i + o - dm)
             end do
          end do
       end do
    end subroutine recur
 
-   ! cint_g0_{lj,kj,il,ik}2d_4d for one direction.
-   subroutine transfer_4d(envs, rij, rkl, g)
+   ! cint_g0_{lj,kj,il,ik}2d_4d for one direction, whose g starts after og.
+   subroutine transfer_4d(envs, rij, rkl, og, g)
       type(cint_env_vars), intent(in) :: envs
       real(dp), intent(in)    :: rij, rkl
+      integer,  intent(in)    :: og
       real(dp), intent(inout) :: g(*)
       integer :: li, lj, lk, ll, nmax, mmax, n, di, dj, dk, dl, i, j, k, l, dc, dd, lc, ld, db
 
@@ -226,28 +221,28 @@ contains
          do i = 1, li
             do j = 0, nmax - i
                do l = 0, mmax
-                  call shift(n, rij, dj, 1 + j*dj + l*dd + i*di, 1 + j*dj + l*dd + (i-1)*di, g)
+                  call shift(n, rij, dj, og + 1 + j*dj + l*dd + i*di, og + 1 + j*dj + l*dd + (i-1)*di, g)
                end do
             end do
          end do
          do j = 0, lj
             do k = 1, lc
                do l = 0, mmax - k
-                  call shift(n*(li+1), rkl, dd, 1 + j*dj + l*dd + k*dc, 1 + j*dj + l*dd + (k-1)*dc, g)
+                  call shift(n*(li+1), rkl, dd, og + 1 + j*dj + l*dd + k*dc, og + 1 + j*dj + l*dd + (k-1)*dc, g)
                end do
             end do
          end do
       else
          do k = 1, lc
             do l = 0, mmax - k
-               call shift(n*(nmax+1), rkl, dd, 1 + l*dd + k*dc, 1 + l*dd + (k-1)*dc, g)
+               call shift(n*(nmax+1), rkl, dd, og + 1 + l*dd + k*dc, og + 1 + l*dd + (k-1)*dc, g)
             end do
          end do
          db = n*(nmax + 1)
          do j = 1, lj
             do l = 0, ld
                do k = 0, lc
-                  call shift(db - di*j, rij, di, 1 + j*dj + l*dd + k*dc, 1 + (j-1)*dj + l*dd + k*dc, g)
+                  call shift(db - di*j, rij, di, og + 1 + j*dj + l*dd + k*dc, og + 1 + (j-1)*dj + l*dd + k*dc, g)
                end do
             end do
          end do
@@ -255,7 +250,7 @@ contains
    end subroutine transfer_4d
 
    ! g(a:) = r g(b:) + g(b+up:), n of each.
-   pure subroutine shift(n, r, up, a, b, g)
+   subroutine shift(n, r, up, a, b, g)
       integer,  intent(in)    :: n, up, a, b
       real(dp), intent(in)    :: r
       real(dp), intent(inout) :: g(*)
@@ -267,7 +262,7 @@ contains
    end subroutine shift
 
    ! t(v,n) = sum over the roots of gx gy gz, left to right.
-   pure subroutine gout(nf, nr, idx, g, t)
+   subroutine gout(nf, nr, idx, g, t)
       integer,  intent(in)  :: nf, nr, idx(3, nf)
       real(dp), intent(in)  :: g(VL, 0:*)
       real(dp), intent(out) :: t(VL, nf)
@@ -340,7 +335,7 @@ contains
    end subroutine gout
 
    ! gc = gc + t(1,:) + t(2,:) + ..., one lane after the other; assigns if first.
-   pure subroutine add_lanes(nl, nf, t, first, gc)
+   subroutine add_lanes(nl, nf, t, first, gc)
       integer,  intent(in)    :: nl, nf
       real(dp), intent(in)    :: t(VL, nf)
       logical,  intent(in)    :: first
@@ -370,7 +365,7 @@ contains
    end subroutine add_lanes
 
    ! gc(v,n) = gc(v,n) + w(v,iw(n)) t(v,n); assigns if first.
-   pure subroutine add_weighted(nl, nf, iw, w, t, first, gc)
+   subroutine add_weighted(nl, nf, iw, w, t, first, gc)
       integer,  intent(in)    :: nl, nf, iw(nf)
       real(dp), intent(inout) :: w(VL, 0:15)
       real(dp), intent(in)    :: t(VL, nf)
@@ -402,7 +397,7 @@ contains
    end subroutine add_weighted
 
    ! s(n) = sum over the lanes
-   pure subroutine sum_lanes(nf, gc, s)
+   subroutine sum_lanes(nf, gc, s)
       integer,  intent(in)  :: nf
       real(dp), intent(in)  :: gc(VL, nf)
       real(dp), intent(out) :: s(nf)

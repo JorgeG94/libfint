@@ -63,7 +63,7 @@ def main():
             lines.append("         " + s)
         used = " ".join(lines)
         nroots = 1 + max([int(x) for x in re.findall(r"b\(v,(\d+),", used)] or [0])
-        out += [f"   pure subroutine g0_{name}(g, b, rirj, rkrl)",
+        out += [f"   subroutine g0_{name}(g, b, rirj, rkrl)",
                 "      real(dp), intent(inout) :: g(VL,0:*)",
                 f"      real(dp), intent(in)    :: b(VL,0:{nroots-1},*), rirj(0:2), rkrl(0:2)",
                 "      integer :: v"]
@@ -72,7 +72,7 @@ def main():
         out += setup + ["      !$omp simd", "      do v = 1, VL"] + lines + \
                ["      end do", f"   end subroutine g0_{name}", ""]
     out += ["   ! ltype packs the four angular momenta two bits each, as the C does.",
-            "   pure subroutine g0_2e_2d4d_unrolled_lanes(ltype, g, b, rirj, rkrl)",
+            "   subroutine g0_2e_2d4d_unrolled_lanes(ltype, g, b, rirj, rkrl)",
             "      integer,  intent(in)    :: ltype",
             "      real(dp), intent(inout) :: g(VL,0:*)",
             "      real(dp), intent(in)    :: b(VL,0:*), rirj(0:2), rkrl(0:2)",

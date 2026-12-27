@@ -21,7 +21,7 @@ module cint_g2e_unrolled_lanes
 
 contains
 
-   pure subroutine g0_0000(g, b, rirj, rkrl)
+   subroutine g0_0000(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:0,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -32,7 +32,7 @@ contains
       end do
    end subroutine g0_0000
 
-   pure subroutine g0_0001(g, b, rirj, rkrl)
+   subroutine g0_0001(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:0,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -46,7 +46,7 @@ contains
       end do
    end subroutine g0_0001
 
-   pure subroutine g0_0002(g, b, rirj, rkrl)
+   subroutine g0_0002(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -71,7 +71,7 @@ contains
       end do
    end subroutine g0_0002
 
-   pure subroutine g0_0003(g, b, rirj, rkrl)
+   subroutine g0_0003(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -102,7 +102,7 @@ contains
       end do
    end subroutine g0_0003
 
-   pure subroutine g0_0010(g, b, rirj, rkrl)
+   subroutine g0_0010(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:0,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -116,7 +116,7 @@ contains
       end do
    end subroutine g0_0010
 
-   pure subroutine g0_0011(g, b, rirj, rkrl)
+   subroutine g0_0011(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -151,7 +151,7 @@ contains
       end do
    end subroutine g0_0011
 
-   pure subroutine g0_0012(g, b, rirj, rkrl)
+   subroutine g0_0012(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -198,7 +198,7 @@ contains
       end do
    end subroutine g0_0012
 
-   pure subroutine g0_0020(g, b, rirj, rkrl)
+   subroutine g0_0020(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -223,7 +223,7 @@ contains
       end do
    end subroutine g0_0020
 
-   pure subroutine g0_0021(g, b, rirj, rkrl)
+   subroutine g0_0021(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -270,7 +270,7 @@ contains
       end do
    end subroutine g0_0021
 
-   pure subroutine g0_0030(g, b, rirj, rkrl)
+   subroutine g0_0030(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -301,7 +301,7 @@ contains
       end do
    end subroutine g0_0030
 
-   pure subroutine g0_0100(g, b, rirj, rkrl)
+   subroutine g0_0100(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:0,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -315,7 +315,7 @@ contains
       end do
    end subroutine g0_0100
 
-   pure subroutine g0_0101(g, b, rirj, rkrl)
+   subroutine g0_0101(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -346,7 +346,7 @@ contains
       end do
    end subroutine g0_0101
 
-   pure subroutine g0_0102(g, b, rirj, rkrl)
+   subroutine g0_0102(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -389,7 +389,7 @@ contains
       end do
    end subroutine g0_0102
 
-   pure subroutine g0_0110(g, b, rirj, rkrl)
+   subroutine g0_0110(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -420,7 +420,7 @@ contains
       end do
    end subroutine g0_0110
 
-   pure subroutine g0_0111(g, b, rirj, rkrl)
+   subroutine g0_0111(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -479,7 +479,7 @@ contains
       end do
    end subroutine g0_0111
 
-   pure subroutine g0_0120(g, b, rirj, rkrl)
+   subroutine g0_0120(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -522,7 +522,7 @@ contains
       end do
    end subroutine g0_0120
 
-   pure subroutine g0_0200(g, b, rirj, rkrl)
+   subroutine g0_0200(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -547,7 +547,7 @@ contains
       end do
    end subroutine g0_0200
 
-   pure subroutine g0_0201(g, b, rirj, rkrl)
+   subroutine g0_0201(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -590,7 +590,7 @@ contains
       end do
    end subroutine g0_0201
 
-   pure subroutine g0_0210(g, b, rirj, rkrl)
+   subroutine g0_0210(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -633,7 +633,7 @@ contains
       end do
    end subroutine g0_0210
 
-   pure subroutine g0_0300(g, b, rirj, rkrl)
+   subroutine g0_0300(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -664,7 +664,7 @@ contains
       end do
    end subroutine g0_0300
 
-   pure subroutine g0_1000(g, b, rirj, rkrl)
+   subroutine g0_1000(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:0,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -678,7 +678,7 @@ contains
       end do
    end subroutine g0_1000
 
-   pure subroutine g0_1001(g, b, rirj, rkrl)
+   subroutine g0_1001(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -709,7 +709,7 @@ contains
       end do
    end subroutine g0_1001
 
-   pure subroutine g0_1002(g, b, rirj, rkrl)
+   subroutine g0_1002(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -752,7 +752,7 @@ contains
       end do
    end subroutine g0_1002
 
-   pure subroutine g0_1010(g, b, rirj, rkrl)
+   subroutine g0_1010(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -783,7 +783,7 @@ contains
       end do
    end subroutine g0_1010
 
-   pure subroutine g0_1011(g, b, rirj, rkrl)
+   subroutine g0_1011(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -842,7 +842,7 @@ contains
       end do
    end subroutine g0_1011
 
-   pure subroutine g0_1020(g, b, rirj, rkrl)
+   subroutine g0_1020(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -885,7 +885,7 @@ contains
       end do
    end subroutine g0_1020
 
-   pure subroutine g0_1100(g, b, rirj, rkrl)
+   subroutine g0_1100(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -920,7 +920,7 @@ contains
       end do
    end subroutine g0_1100
 
-   pure subroutine g0_1101(g, b, rirj, rkrl)
+   subroutine g0_1101(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -979,7 +979,7 @@ contains
       end do
    end subroutine g0_1101
 
-   pure subroutine g0_1110(g, b, rirj, rkrl)
+   subroutine g0_1110(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -1038,7 +1038,7 @@ contains
       end do
    end subroutine g0_1110
 
-   pure subroutine g0_1200(g, b, rirj, rkrl)
+   subroutine g0_1200(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -1085,7 +1085,7 @@ contains
       end do
    end subroutine g0_1200
 
-   pure subroutine g0_2000(g, b, rirj, rkrl)
+   subroutine g0_2000(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -1110,7 +1110,7 @@ contains
       end do
    end subroutine g0_2000
 
-   pure subroutine g0_2001(g, b, rirj, rkrl)
+   subroutine g0_2001(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -1153,7 +1153,7 @@ contains
       end do
    end subroutine g0_2001
 
-   pure subroutine g0_2010(g, b, rirj, rkrl)
+   subroutine g0_2010(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -1196,7 +1196,7 @@ contains
       end do
    end subroutine g0_2010
 
-   pure subroutine g0_2100(g, b, rirj, rkrl)
+   subroutine g0_2100(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -1243,7 +1243,7 @@ contains
       end do
    end subroutine g0_2100
 
-   pure subroutine g0_3000(g, b, rirj, rkrl)
+   subroutine g0_3000(g, b, rirj, rkrl)
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:1,*), rirj(0:2), rkrl(0:2)
       integer :: v
@@ -1275,7 +1275,7 @@ contains
    end subroutine g0_3000
 
    ! ltype packs the four angular momenta two bits each, as the C does.
-   pure subroutine g0_2e_2d4d_unrolled_lanes(ltype, g, b, rirj, rkrl)
+   subroutine g0_2e_2d4d_unrolled_lanes(ltype, g, b, rirj, rkrl)
       integer,  intent(in)    :: ltype
       real(dp), intent(inout) :: g(VL,0:*)
       real(dp), intent(in)    :: b(VL,0:*), rirj(0:2), rkrl(0:2)

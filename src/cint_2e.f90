@@ -590,7 +590,7 @@ contains
             end do
          end do
          call flush
-         if (any_sp .and. .not. flag(im)) call sum_lanes(nf, ws%d(oacc), ws%d(ogctrl))
+         if (any_sp .and. .not. flag(im)) call sum_lanes(nf, ws%d(oacc:oacc+VL*nf-1), ws%d(ogctrl:ogctrl+nf-1))
       else if (.not. (ctr_i .or. ctr_j .or. ctr_k .or. ctr_l)) then
       ! Segmented shells: the C's CINT2e_1111_loop.
       !
@@ -879,7 +879,9 @@ contains
          logical  :: ok
          if (nl == 0) return
          ok = .false.
-         if (nl > 1 + merge(1, 0, nf == 1)) ok = rys_lanes(nl, q, envs, idxp, nf, ws%d(oglane), ws%d(otlane))
+         if (nl > 1 + merge(1, 0, nf == 1)) ok = rys_lanes(nl, q, envs, idxp, nf, &
+                                                                 ws%d(oglane:oglane+VL*leng-1), &
+                                                                 ws%d(otlane:otlane+VL*nf-1))
          if (ok) then
             if (nc > 1) then
                do v = 1, nl
@@ -888,9 +890,10 @@ contains
                   end do
                end do
             else if (any_sp) then
-               call add_weighted(nl, nf, ws%sp_map(oiw), wq, ws%d(otlane), flag(im), ws%d(oacc))
+               call add_weighted(nl, nf, ws%sp_map(oiw:oiw+nf-1), wq, ws%d(otlane:otlane+VL*nf-1), &
+                                 flag(im), ws%d(oacc:oacc+VL*nf-1))
             else
-               call add_lanes(nl, nf, ws%d(otlane), flag(im), ws%d(ogctrl))
+               call add_lanes(nl, nf, ws%d(otlane:otlane+VL*nf-1), flag(im), ws%d(ogctrl:ogctrl+nf-1))
             end if
          else
             do v = 1, nl
@@ -912,12 +915,13 @@ contains
          n = cint_g0_2e(gp, q(v, Q_RIJ:Q_RIJ+2), q(v, Q_RKL:Q_RKL+2), 0.0_dp, envs)
          if (n == 0) error stop "libfint: no Rys roots"
          if (nc == 1 .and. .not. any_sp) then
-            call cint_gout2e(ws%d(ogctrl), gp, idxp, envs, merge(1, 0, flag(im)))
+            call cint_gout2e(ws%d(ogctrl:ogctrl+nf-1), gp, idxp, envs, merge(1, 0, flag(im)))
             flag(im) = .false.
             return
          end if
          if (nc > 1) then
-            call cint_gout2e(ws%d(obuf + slot_of(v)*nf), gp, idxp, envs, 1)
+            n = obuf + slot_of(v)*nf
+            call cint_gout2e(ws%d(n:n+nf-1), gp, idxp, envs, 1)
             return
          end if
          call cint_gout2e(goutp, gp, idxp, envs, 1)
