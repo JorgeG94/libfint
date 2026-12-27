@@ -62,7 +62,7 @@ things that were tried and did not work, which is the more useful half.
 Rys quadrature. The first is rotated-axis McMurchie--Davidson, for s, p and L
 shells; the second Obara--Saika with the Head-Gordon--Pople split, for d as
 well. An L shell is one four-component slot. In a Fock build they are
-about three times faster than the Rys path (`doc/HGP.md` §10); use the first
+two to three times faster than the Rys path (`doc/HGP.md` §10); use the first
 where it applies and the second for anything else up to d.
 
 Both are generated (`scripts/rotaxis_mmd/`, `scripts/hgp/`;

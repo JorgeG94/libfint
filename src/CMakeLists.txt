@@ -173,7 +173,7 @@ list(APPEND cintFortranSrc cint_hgp_2e.f90 cint_hgp_steps.f90 cint_hgp_kernels.f
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
   # Written over lanes, like the rotated-axis kernels below.
   set_source_files_properties(cint_hgp_2e.f90 cint_hgp_steps.f90 ${cintHgpSrc} PROPERTIES
-                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize")
+                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize;-fopenmp-simd")
 endif()
 
 # The HGP gradient kernels.
@@ -188,7 +188,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/grad4/kernels.cmake)
 list(APPEND cintFortranSrc cint_grad4_2e.f90 cint_grad4_kernels.f90 ${cintGrad4Src})
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
   set_source_files_properties(cint_grad4_2e.f90 ${cintGrad4Src} PROPERTIES
-                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize")
+                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize;-fopenmp-simd")
 endif()
 
 # The rotated-axis kernels, one file per class, listed by their generator.
@@ -207,11 +207,18 @@ endif()
 # free were 7% of the instructions of an s/p quartet.
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
   set_source_files_properties(cint_rotaxis_2e.f90 cint_pair_lanes.f90 PROPERTIES
-                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize")
+                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize;-fopenmp-simd")
   # The energy kernels are written over lanes and are the one place where the
   # vectoriser is wanted; see the blanket -fno-tree-vectorize below.
   set_source_files_properties(${cintRotaxisSrc} PROPERTIES
-                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize")
+                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize;-fopenmp-simd")
+endif()
+
+# The Rys path's lanes, over several primitive quartets.
+list(APPEND cintFortranSrc cint_g2e_unrolled_lanes.f90 cint_rys_lanes.f90)
+if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+  set_source_files_properties(cint_g2e_unrolled_lanes.f90 cint_rys_lanes.f90 PROPERTIES
+                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize;-fopenmp-simd")
 endif()
 
 # STATIC, not OBJECT: CMake does not propagate one OBJECT library's objects

@@ -21,9 +21,11 @@ module cint_2e
                              ws_mark, ws_rewind, ws_opt_log_maxc, ws_opt_non0
    use cint_screen,    only: pair_data, cint_set_pairdata, &
                              cint_log_max_pgto_coeff, cint_non0coeff_byshell
-   use cint_g1e,       only: cint_prim_to_ctr_0, cint_prim_to_ctr_1, &
+   use cint_g1e,       only: cint_prim_to_ctr_0, cint_prim_to_ctr_1, FAC_SP_S, FAC_SP_P, &
                              cint_prim_to_ctr_sp_0, cint_prim_to_ctr_sp_1
    use cint_g2e
+   use cint_rotaxis_lanes, only: VL
+   use cint_rys_lanes
    ! The optimizer builder comes in with the bare `use cint_g2e` above; naming
    ! it again here adds no visibility and ifx says so, remark #6536.
    use cint_bas,       only: NPRIM_OF, PTR_EXP, PTR_COEFF, NF_SP
@@ -337,6 +339,10 @@ contains
       real(dp), pointer, contiguous :: cip(:), cjp(:), ckp(:), clp(:)
       real(dp), pointer, contiguous :: lmkp(:), lmlp(:)
       type(pair_data), pointer, contiguous :: pdp(:)
+      logical  :: lanes, sp_lanes
+      integer  :: nl, oglane, otlane, oacc, obuf, oiw, ogp
+      integer  :: slot_of(VL)
+      real(dp) :: q(VL, NQ), wq(VL, 0:15), wk(0:3)
 
       has_value = .false.
       i_sh = envs%shls(0); j_sh = envs%shls(1)
@@ -444,21 +450,36 @@ contains
          ! the hole says OPT_NOVALUE and the map is built as usual.
       end if
       if (okey == OPT_NOVALUE) okey = -1
-      if (okey < 0) then
+      sp_lanes = use_lanes(envs) .and. any_sp .and. i_ctr*j_ctr*k_ctr*l_ctr == 1
+      ! A general contraction fills the lanes from the bra only.
+      if (i_ctr*j_ctr*k_ctr*l_ctr == 1) then
+         lanes = sp_lanes .or. (use_lanes(envs) .and. i_prim*j_prim*k_prim*l_prim > 1)
+      else
+         lanes = use_lanes(envs) .and. i_prim*j_prim > 1
+      end if
+      ! ... and l <= 6, which is what sp_index_map has room for.
+      if (max(envs%i_l, envs%j_l, envs%k_l, envs%l_l) > 6) then
+         lanes = lanes .and. .not. sp_lanes
+         sp_lanes = .false.
+      end if
+      if (sp_lanes) then
+         call sp_index_map(ws, envs, oidx)
+      else if (okey < 0) then
          call ws_alloc_i(ws, nf*3, oidx)
          call cint_g2e_index_xyz(ws%i(oidx:), envs)
       end if
 
       call ws_alloc_i(ws, i_prim + j_prim + k_prim + l_prim, onon)
       call ws_alloc_i(ws, i_prim*i_ctr + j_prim*j_ctr + k_prim*k_ctr + l_prim*l_ctr, osrt)
-      if (use_opt) then
+      ! Only a general contraction reads these.
+      if (use_opt .and. i_ctr*j_ctr*k_ctr*l_ctr > 1) then
          call ws_opt_non0(ws, onon, osrt, i_sh, i_prim, i_ctr, 0, 0)
          call ws_opt_non0(ws, onon, osrt, j_sh, j_prim, j_ctr, i_prim, i_prim*i_ctr)
          call ws_opt_non0(ws, onon, osrt, k_sh, k_prim, k_ctr, i_prim+j_prim, &
                             i_prim*i_ctr+j_prim*j_ctr)
          call ws_opt_non0(ws, onon, osrt, l_sh, l_prim, l_ctr, i_prim+j_prim+k_prim, &
                             i_prim*i_ctr+j_prim*j_ctr+k_prim*k_ctr)
-      else
+      else if (i_ctr*j_ctr*k_ctr*l_ctr > 1) then
       call cint_non0coeff_byshell(ws%i(osrt:), ws%i(onon:), envs%env, ci_o, i_prim, i_ctr)
       call cint_non0coeff_byshell(ws%i(osrt+i_prim*i_ctr:), ws%i(onon+i_prim:), &
                                   envs%env, cj_o, j_prim, j_ctr)
@@ -511,6 +532,15 @@ contains
          call ws_alloc_d(ws, len0, ogout)
       end if
 
+      ! In lanes: worth it once two primitive quartets can go together.
+      if (lanes) then
+         call ws_alloc_d(ws, VL*leng, oglane)
+         call ws_alloc_d(ws, VL*nf, otlane)
+         if (nc > 1) call ws_alloc_d(ws, nf*i_prim*j_prim, obuf)
+         if (sp_lanes) call ws_alloc_d(ws, VL*nf, oacc)
+      end if
+      nl = 0
+
       aip(0:) => envs%env(ai_o:); ajp(0:) => envs%env(aj_o:)
       akp(0:) => envs%env(ak_o:); alp(0:) => envs%env(al_o:)
       cip(0:) => envs%env(ci_o:); cjp(0:) => envs%env(cj_o:)
@@ -521,13 +551,62 @@ contains
 
       gp(0:)    => ws%d(og:og+leng-1)
       goutp(0:) => ws%d(ogout:ogout+len0-1)
-      if (okey >= 0) then
+      if (sp_lanes) then
+         idxp(0:) => ws%sp_map(oidx:oidx+nf*3-1)
+         oiw = oidx + nf*3
+      else if (okey >= 0) then
          idxp(0:) => ws%opt%idx(okey:okey+nf*3-1)
       else
          idxp(0:) => ws%i(oidx:oidx+nf*3-1)
       end if
 
-      if (.not. (ctr_i .or. ctr_j .or. ctr_k .or. ctr_l)) then
+      if (lanes .and. nc == 1) then
+         ! One contraction of everything: the lanes run across all the
+         ! primitives.  With an L shell the coefficients depend on the
+         ! component, and are applied to the finished integrals.
+         do lp = 0, l_prim - 1
+            do kp = 0, k_prim - 1
+               akl = akp(kp) + alp(lp)
+               ekl = rr_kl * akp(kp) * alp(lp) / akl
+               ccekl = ekl - log_rr_kl - lmkp(kp) - lmlp(lp)
+               if (ccekl > expcutoff) cycle
+               rkl(0) = (akp(kp)*envs%rk(0) + alp(lp)*envs%rl(0)) / akl
+               rkl(1) = (akp(kp)*envs%rk(1) + alp(lp)*envs%rl(1)) / akl
+               rkl(2) = (akp(kp)*envs%rk(2) + alp(lp)*envs%rl(2)) / akl
+               eijcutoff = expcutoff - ccekl
+               ekl = exp(-ekl)
+               fac1k = envs%common_factor
+               if (any_sp) then
+                  call sp_pair(sp_k, sp_l, ckp, clp, kp, lp, k_prim, l_prim, wk)
+               else
+                  fac1k = fac1k * clp(lp) * ckp(kp)
+               end if
+               do jp = 0, j_prim - 1
+                  fac1j = fac1k
+                  if (.not. any_sp) fac1j = fac1k * cjp(jp)
+                  do ip = 0, i_prim - 1
+                     kij = jp * i_prim + ip
+                     if (pdp(kij)%cceij > eijcutoff) cycle
+                     nl = nl + 1
+                     q(nl, Q_AIJ) = aip(ip) + ajp(jp)
+                     q(nl, Q_AKL) = akl
+                     q(nl, Q_RIJ:Q_RIJ+2) = pdp(kij)%rij
+                     q(nl, Q_RKL:Q_RKL+2) = rkl
+                     expijkl = pdp(kij)%eij * ekl
+                     if (any_sp) then
+                        q(nl, Q_FAC) = fac1j * expijkl
+                        call sp_weights(sp_i, sp_j, cip, cjp, ip, jp, i_prim, j_prim, wk, nl, wq)
+                     else
+                        q(nl, Q_FAC) = fac1j * cip(ip) * expijkl
+                     end if
+                     if (nl == VL) call flush
+                  end do
+               end do
+            end do
+         end do
+         call flush
+         if (any_sp .and. .not. flag(im)) call sum_lanes(nf, ws%d(oacc:oacc+VL*nf-1), ws%d(ogctrl:ogctrl+nf-1))
+      else if (.not. (ctr_i .or. ctr_j .or. ctr_k .or. ctr_l)) then
       ! Segmented shells: the C's CINT2e_1111_loop.
       !
       ! When every contraction count is one, the whole apparatus below
@@ -637,6 +716,33 @@ contains
                flag(ij) = .true.
             end if
 
+            if (lanes) then
+               ! The integrals first, a buffer for each pair ij, then the
+               ! contraction as before.
+               do jp = 0, j_prim - 1
+                  fac1j = fac1k
+                  if (.not. ctr_j) fac1j = fac1k * cjp(jp)
+                  do ip = 0, i_prim - 1
+                     kij = jp * i_prim + ip
+                     if (pdp(kij)%cceij > eijcutoff) cycle
+                     nl = nl + 1
+                     slot_of(nl) = kij
+                     q(nl, Q_AIJ) = aip(ip) + ajp(jp)
+                     q(nl, Q_AKL) = akp(kp) + alp(lp)
+                     q(nl, Q_RIJ:Q_RIJ+2) = pdp(kij)%rij
+                     q(nl, Q_RKL:Q_RKL+2) = rkl
+                     expijkl = pdp(kij)%eij * ekl
+                     if (.not. ctr_i) then
+                        q(nl, Q_FAC) = fac1j * cip(ip) * expijkl
+                     else
+                        q(nl, Q_FAC) = fac1j * expijkl
+                     end if
+                     if (nl == VL) call flush
+                  end do
+               end do
+               call flush
+            end if
+
             do jp = 0, j_prim - 1
                envs%aj = ajp(jp)
                if (.not. ctr_j) then
@@ -664,27 +770,35 @@ contains
                   envs%fac = fac1i
                   ! A branch that goes the same way for a whole run, against
                   ! an indirect call the C takes unconditionally.
-                  if (use_g0) then
+                  ogp = ogout
+                  if (lanes) then
+                     g0ok = 1
+                     ogp = obuf + kij*nf
+                  else if (use_g0) then
                      g0ok = other_g0(gp, pdp(kij)%rij, rkl, cutoff, envs)
                   else
                      g0ok = cint_g0_2e(gp, pdp(kij)%rij, rkl, cutoff, envs)
                   end if
                   if (g0ok /= 0) then
-                     call envs%f_gout(goutp, gp, idxp, envs, merge(1, 0, flag(ig)))
+                     if (.not. lanes) then
+                        call envs%f_gout(goutp, gp, idxp, envs, merge(1, 0, flag(ig)))
+                     else if (.not. ctr_i) then
+                        call add_block(ws%d, ogout, ogp, nf, flag(ig))
+                     end if
                      if (ctr_i) then
                         if (sp_i) then
                            if (flag(ii)) then
-                              call cint_prim_to_ctr_sp_0(ws%d, ogctri, ogout, envs%env, ci_o+ip, &
+                              call cint_prim_to_ctr_sp_0(ws%d, ogctri, ogp, envs%env, ci_o+ip, &
                                                          len0, blk_i, i_prim, i_ctr)
                            else
-                              call cint_prim_to_ctr_sp_1(ws%d, ogctri, ogout, envs%env, ci_o+ip, &
+                              call cint_prim_to_ctr_sp_1(ws%d, ogctri, ogp, envs%env, ci_o+ip, &
                                                          len0, blk_i, i_prim, i_ctr)
                            end if
                         else if (flag(ii)) then
-                           call cint_prim_to_ctr_0(ws%d, ogctri, ogout, envs%env, ci_o+ip, &
+                           call cint_prim_to_ctr_0(ws%d, ogctri, ogp, envs%env, ci_o+ip, &
                                                    len0, i_prim, i_ctr)
                         else
-                           call cint_prim_to_ctr_1(ws%d, ogctri, ogout, envs%env, ci_o+ip, &
+                           call cint_prim_to_ctr_1(ws%d, ogctri, ogp, envs%env, ci_o+ip, &
                                                    len0, i_prim, i_ctr, ws%i(onon+ip), ws%i, osrt + ip*i_ctr)
                         end if
                      end if
@@ -771,7 +885,177 @@ contains
       end if
       empty = flag(im)
       has_value = .not. empty
+
+   contains
+
+      ! Evaluate the nl primitive quartets in q and put them where they go.
+      subroutine flush
+         integer  :: v, n
+         logical  :: ok
+         if (nl == 0) return
+         ok = .false.
+         if (nl > 1 + merge(1, 0, nf == 1)) ok = rys_lanes(nl, q, envs, idxp, nf, &
+                                                                 ws%d(oglane:oglane+VL*leng-1), &
+                                                                 ws%d(otlane:otlane+VL*nf-1))
+         if (ok) then
+            if (nc > 1) then
+               do v = 1, nl
+                  do n = 0, nf - 1
+                     ws%d(obuf + slot_of(v)*nf + n) = ws%d(otlane + VL*n + v - 1)
+                  end do
+               end do
+            else if (any_sp) then
+               call add_weighted(nl, nf, ws%sp_map(oiw:oiw+nf-1), wq, ws%d(otlane:otlane+VL*nf-1), &
+                                 flag(im), ws%d(oacc:oacc+VL*nf-1))
+            else
+               call add_lanes(nl, nf, ws%d(otlane:otlane+VL*nf-1), flag(im), ws%d(ogctrl:ogctrl+nf-1))
+            end if
+         else
+            do v = 1, nl
+               call one(v)
+            end do
+         end if
+         flag(im) = flag(im) .and. nc > 1
+         nl = 0
+      end subroutine flush
+
+      ! One primitive quartet, by the scalar route.
+      subroutine one(v)
+         integer, intent(in) :: v
+         integer  :: n
+         real(dp) :: t1
+         envs%ai = q(v, Q_AIJ); envs%aj = 0.0_dp
+         envs%ak = q(v, Q_AKL); envs%al = 0.0_dp
+         envs%fac = q(v, Q_FAC)
+         n = cint_g0_2e(gp, q(v, Q_RIJ:Q_RIJ+2), q(v, Q_RKL:Q_RKL+2), 0.0_dp, envs)
+         if (n == 0) error stop "libfint: no Rys roots"
+         if (nc == 1 .and. .not. any_sp) then
+            call cint_gout2e(ws%d(ogctrl:ogctrl+nf-1), gp, idxp, envs, merge(1, 0, flag(im)))
+            flag(im) = .false.
+            return
+         end if
+         if (nc > 1) then
+            n = obuf + slot_of(v)*nf
+            call cint_gout2e(ws%d(n:n+nf-1), gp, idxp, envs, 1)
+            return
+         end if
+         call cint_gout2e(goutp, gp, idxp, envs, 1)
+         do n = 0, nf - 1
+            t1 = wq(v, ws%sp_map(oiw + n))*goutp(n)
+            if (flag(im)) then
+               ws%d(oacc + VL*n:oacc + VL*n + VL - 1) = 0.0_dp
+               ws%d(oacc + VL*n) = t1
+            else
+               ws%d(oacc + VL*n) = ws%d(oacc + VL*n) + t1
+            end if
+         end do
+         flag(im) = .false.
+      end subroutine one
+
    end function cint_2e_loop_nopt
+
+   ! d(o:o+n-1) = d(o:) + d(p:), or without the first term.
+   pure subroutine add_block(d, o, p, n, first)
+      real(dp), intent(inout) :: d(0:)
+      integer,  intent(in)    :: o, p, n
+      logical,  intent(in)    :: first
+      integer :: i
+      if (first) then
+         do i = 0, n - 1
+            d(o + i) = d(p + i)
+         end do
+      else
+         do i = 0, n - 1
+            d(o + i) = d(o + i) + d(p + i)
+         end do
+      end if
+   end subroutine add_block
+
+   ! Where ws%sp_map has cint_g2e_index_xyz's map for these shells, followed by
+   ! sp_types'.
+   subroutine sp_index_map(ws, envs, o)
+      type(cint_ws), intent(inout) :: ws
+      type(cint_env_vars), intent(in) :: envs
+      integer, intent(out) :: o
+      integer, allocatable :: t(:)
+      integer :: key, x, l(0:3), n
+      l = [envs%i_l, envs%j_l, envs%k_l, envs%l_l]
+      key = 0
+      do x = 0, 3
+         key = 8*key + merge(7, l(x), btest(envs%sp_mask, x))
+      end do
+      if (.not. allocated(ws%sp_off)) then
+         allocate(ws%sp_off(0:4095), source=-1)
+         allocate(ws%sp_map(0:8191))
+      end if
+      o = ws%sp_off(key)
+      if (o >= 0) return
+      o = ws%sp_top
+      n = 4*envs%nf
+      if (o + n > size(ws%sp_map)) then
+         allocate(t(0:2*(o + n) - 1))
+         t(0:o-1) = ws%sp_map(0:o-1)
+         call move_alloc(t, ws%sp_map)
+      end if
+      call cint_g2e_index_xyz(ws%sp_map(o:o+3*envs%nf-1), envs)
+      call sp_types(envs, ws%sp_map(o+3*envs%nf:o+n-1))
+      ws%sp_top = o + n
+      ws%sp_off(key) = o
+   end subroutine sp_index_map
+
+   ! For each component of the block, (i,k,l,j) with i fastest, a bit per
+   ! shell: 1 where an L shell has its p function.
+   pure subroutine sp_types(envs, iw)
+      type(cint_env_vars), intent(in) :: envs
+      integer, intent(out) :: iw(0:)
+      integer :: i, j, k, l, n, tj, tl, tk
+      n = 0
+      do j = 0, envs%nfj - 1
+         tj = 0
+         if (btest(envs%sp_mask, 1) .and. j > 0) tj = 2
+         do l = 0, envs%nfl - 1
+            tl = tj
+            if (btest(envs%sp_mask, 3) .and. l > 0) tl = tj + 8
+            do k = 0, envs%nfk - 1
+               tk = tl
+               if (btest(envs%sp_mask, 2) .and. k > 0) tk = tl + 4
+               iw(n) = tk
+               do i = 1, envs%nfi - 1
+                  iw(n + i) = tk + merge(1, 0, btest(envs%sp_mask, 0))
+               end do
+               n = n + envs%nfi
+            end do
+         end do
+      end do
+   end subroutine sp_types
+
+   ! The products of two shells' coefficients, w(ta + 2 tb).
+   pure subroutine sp_pair(spa, spb, ca, cb, ia, ib, na, nb, w)
+      logical,  intent(in)  :: spa, spb
+      real(dp), intent(in)  :: ca(0:), cb(0:)
+      integer,  intent(in)  :: ia, ib, na, nb
+      real(dp), intent(out) :: w(0:3)
+      real(dp) :: a(0:1), b(0:1)
+      a = ca(ia); b = cb(ib)
+      if (spa) a = [ca(ia)*FAC_SP_S, ca(na + ia)*FAC_SP_P]
+      if (spb) b = [cb(ib)*FAC_SP_S, cb(nb + ib)*FAC_SP_P]
+      w = [a(0)*b(0), a(1)*b(0), a(0)*b(1), a(1)*b(1)]
+   end subroutine sp_pair
+
+   pure subroutine sp_weights(spi, spj, ci, cj, ip, jp, ni, nj, wk, v, w)
+      logical,  intent(in)    :: spi, spj
+      real(dp), intent(in)    :: ci(0:), cj(0:), wk(0:3)
+      integer,  intent(in)    :: ip, jp, ni, nj, v
+      real(dp), intent(inout) :: w(VL, 0:15)
+      real(dp) :: wb(0:3)
+      integer  :: m, n
+      call sp_pair(spi, spj, ci, cj, ip, jp, ni, nj, wb)
+      do n = 0, 3
+         do m = 0, 3
+            w(v, m + 4*n) = wb(m)*wk(n)
+         end do
+      end do
+   end subroutine sp_weights
 
    ! PRIM2CTR is a macro in the C (src/cint2e.c), and the four call sites
    ! below expand it the same way.  It was a subroutine here, and the wrapper
@@ -794,6 +1078,12 @@ contains
          d = l*2 + 1
       end if
    end function sph_dim
+
+   ! Whether the primitive quartets go through cint_rys_lanes.
+   pure logical function use_lanes(envs) result(yes)
+      type(cint_env_vars), intent(in) :: envs
+      yes = envs%plain_gout .and. envs%g0_kind == G0_COULOMB .and. envs%omega >= 0.0_dp
+   end function use_lanes
 
    pure subroutine int2e_cache_size(envs, nd, ni)
       type(cint_env_vars), intent(in) :: envs
@@ -820,6 +1110,11 @@ contains
       ! the four c2s_sph_2e1 scratch blocks
       buflen = envs%nfi * envs%nfk * envs%nfl * sph_dim(envs, 1, envs%j_l)
 
+      if (use_lanes(envs)) then
+         leng = leng*(VL + 1)
+         len0 = len0*(2*VL + 1 + ip*jp)
+         buflen = buflen + 4*(ip*jp + kp*lp)
+      end if
       nd = nf*nc*n_comp + ip+jp+kp+lp &
          + leng + lenl + lenk + lenj + leni + len0 &
          + 4*buflen + 64
@@ -1151,6 +1446,7 @@ contains
 
       call cint_init_int2e_envvars(envs, ng, shls, atm, natm, bas, nbas, env)
       envs%f_gout => cint_gout2e
+      envs%plain_gout = .true.
       has_value = cint_2e_drv(out, dims, envs, ws, C2S_CART_2E1)
    end function int2e_cart
 
@@ -1166,6 +1462,7 @@ contains
 
       call cint_init_int2e_envvars(envs, ng, shls, atm, natm, bas, nbas, env)
       envs%f_gout => cint_gout2e
+      envs%plain_gout = .true.
       has_value = cint_2e_drv(out, dims, envs, ws, C2S_SPH_2E1)
    end function int2e_sph
 

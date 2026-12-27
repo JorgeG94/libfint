@@ -38,8 +38,8 @@ module cint_g1e
    ! The shell-normalisation factors cint_common_fac_sp returns, named
    ! because the L-shell contraction below needs them as constants and two
    ! copies of a literal is two things to keep in step.
-   real(dp), parameter :: FAC_SP_S = 0.282094791773878143_dp
-   real(dp), parameter :: FAC_SP_P = 0.488602511902919921_dp
+   real(dp), parameter, public :: FAC_SP_S = 0.282094791773878143_dp
+   real(dp), parameter, public :: FAC_SP_P = 0.488602511902919921_dp
 
 contains
 

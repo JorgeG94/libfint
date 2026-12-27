@@ -186,6 +186,8 @@ module cint_envs
       ! different: it has no C counterpart, it selects the F12 kernel, and
       ! only the F12 setup assigns it, so every other path reads the default.
       integer :: g0_kind = G0_COULOMB
+      ! f_gout is cint_gout2e, which cint_rys_lanes can do VL at a time.
+      logical :: plain_gout = .false.
       ! WHICH OF THE FOUR SHELLS IS AN L SHELL -- s and p on shared
       ! exponents, see KAPPA_SP_SHELL in cint_bas -- as a bitmask, bit x for
       ! shls(x).
