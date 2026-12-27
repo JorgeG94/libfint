@@ -45,6 +45,7 @@ set(cintFortranSrc
   cint_g2e_unrolled.f90
   cint_g2e.f90
   cint_2e.f90
+  cint_pair_lanes.f90
   cint_rotaxis_2e.f90
   cint_rotaxis_kernels.f90
   cint_g2e_ops.f90
@@ -166,9 +167,11 @@ endif()
 
 # The Obara-Saika/HGP kernels, one file per class, listed by their generator.
 include(${CMAKE_CURRENT_SOURCE_DIR}/hgp/kernels.cmake)
-list(APPEND cintFortranSrc cint_hgp_2e.f90 cint_hgp_kernels.f90 ${cintHgpSrc})
+list(APPEND cintFortranSrc cint_hgp_2e.f90 cint_hgp_steps.f90 cint_hgp_kernels.f90 ${cintHgpSrc})
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
-  set_source_files_properties(cint_hgp_2e.f90 PROPERTIES COMPILE_OPTIONS "-fstack-arrays")
+  # Written over lanes, like the rotated-axis kernels below.
+  set_source_files_properties(cint_hgp_2e.f90 cint_hgp_steps.f90 ${cintHgpSrc} PROPERTIES
+                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize")
 endif()
 
 # The HGP gradient kernels.
@@ -193,7 +196,12 @@ endif()
 # gfortran puts on the heap unless told otherwise; measured, malloc and
 # free were 7% of the instructions of an s/p quartet.
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
-  set_source_files_properties(cint_rotaxis_2e.f90 PROPERTIES COMPILE_OPTIONS "-fstack-arrays")
+  set_source_files_properties(cint_rotaxis_2e.f90 cint_pair_lanes.f90 PROPERTIES
+                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize")
+  # The energy kernels are written over lanes and are the one place where the
+  # vectoriser is wanted; see the blanket -fno-tree-vectorize below.
+  set_source_files_properties(${cintRotaxisSrc} PROPERTIES
+                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize")
 endif()
 
 # STATIC, not OBJECT: CMake does not propagate one OBJECT library's objects

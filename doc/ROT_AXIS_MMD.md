@@ -114,23 +114,39 @@ is being built, which is the whole saving: the inner loop is the Boys
 function plus S.
 
 **Level 2, once per ket primitive.**  Each component's polynomial, with the
-S symbols substituted, is a polynomial in the ket symbols and the constants.
-Group by constant monomial; the remaining factor P_j(iq, yc, yd, ax; S) is
-accumulated with the ket weight:
+S symbols substituted, is a sum of products
 
-    r[j] += (c_c c_d K_cd / q) · P_j
+    (ket monomial k in iq, yc, yd, ax) × (integer combination u of the S)
 
-Components share r's whenever the factor is the same polynomial up to a
-rational scale (a ket p_x and a bra p_x pull the same R_{100}, for instance).
-(pp|pp) has 143 of them.
+Many components share the same product, so the *products* are what is
+contracted over the ket primitives:
 
-**Level 3, once per quartet.**
+    v[k,u] += (c_c c_d K_cd / q) · k · u
 
-    (ab|cd)_local = 2π^{5/2} · Σ_j scale_j · (Rs^a Rc^b cy^c) · r[j]
+(LL|LL) has 386 of them.  Contracting the components' polynomials instead,
+as the first version did, takes 399 accumulators but 1080 terms per ket
+primitive.
+
+**Level 3, once per quartet.**  Everything left is linear in v with the
+constants Rs^a Rc^b cy^c as coefficients.  It is emitted as straight-line
+code with the common subexpressions shared.
+
+Two things about how this is laid out matter as much as the counts
+(`scripts/rotaxis_mmd/lanes.py`):
+
+* **Lanes.**  Four ket primitives go side by side under each bra primitive,
+  so level 1 is SIMD, including exp and the downward recursion of the Boys
+  function; only the table lookup is done lane by lane.  The last block is
+  padded with primitives of no weight.
+* **The contraction of a large class is a set of small matrix products.**
+  The combinations u that go with a ket monomial come in a few distinct
+  sets, and with the u in the right order each set is one or two runs.  So
+  the u are transposed once per block and each run is an axpy per ket
+  primitive.
 
 The per-l normalisation libcint carries in `common_factor`
-(`CINTcommon_fac_sp`) is applied by the driver, per component, so that an L
-shell's s and p get theirs separately.
+(`CINTcommon_fac_sp`) is folded into the pair weights by the driver, per
+coefficient type, so that an L shell's s and p get theirs separately.
 
 ## 5. Shell kinds and L shells
 
@@ -159,12 +175,15 @@ it, so the four index transforms do both at once.
 
 Two things bit the first version and are worth knowing:
 
-* `gamma_inc_like` (the Boys function libcint uses) switches to its closed
-  form above `turnover_point(m)`, and that table is 0 for m = 0 and 1.  At
-  T ≈ 1e-33 — which a quartet with two identical primitive pairs produces
-  by rounding — the closed form's `(F₀ − e^{−T})/(2T)` cancels to 1e16.  The
-  Rys path never asks it for F₁ there.  The kernels use the ascending
-  series below T = 1 as well as below the table's turnover.
+* The Boys function.  libcint's switches to a closed form above a turnover
+  point that is 0 for m = 0 and 1, and at T ≈ 1e-33, which a quartet with
+  two identical primitive pairs produces by rounding, that form's
+  `(F₀ − e^{−T})/(2T)` cancels to 1e16.  The Rys path never asks for F₁
+  there.  The kernels do not use it: they read the highest order from a
+  table, a degree-7 polynomial per quarter unit of T up to 60, and recur
+  downward, which is stable at every T.  Above 60 the asymptotic form is
+  exact to a double.  `scripts/rotaxis_mmd/tables.py` computes the table at
+  60 digits; its worst relative error is 6e-15.
 
 * A quartet that vanishes by symmetry gives the Rys path 1e-18 of rounding
   and this path an exact 0.  `rotaxis_check` scales its tolerance to the
@@ -177,14 +196,10 @@ agree to 5e-14.
 
 ## 8. Unrolled and table-driven kernels
 
-A class below the generator's `--unroll-limit` (3000 ket-level terms, which
-is every s/p/L class and the light d ones) is emitted fully unrolled: each
-accumulator update is its own statement.  Above it the same three levels
-are emitted as loops over DATA tables of indices and rational coefficients
--- (dd|dd) has 96k ket-level terms, and unrolled it is 32k lines gfortran
-takes minutes over, while the tables compile in seconds.  GAMESS's CPU
-kernels are loop-driven too; full unrolling was a GPU choice.  The limit is
-a flag, so the benchmark can decide where the crossover really is.
+The energy kernels are all unrolled.  The gradient kernels still come from
+the first emitter: a class below the generator's `--unroll-limit` (3000
+ket-level terms) is unrolled, and one above it is emitted as loops over DATA
+tables of indices and coefficients.
 
 ## 9. Status and what is not here
 
@@ -196,23 +211,9 @@ a flag, so the benchmark can decide where the crossover really is.
   keeps no state between calls, so it is safe under an OpenMP loop over
   quartets exactly as the Rys path is.
 * The committed kernels are every canonical class over s, p and L (21).
-  d was generated (`generate.py --lmax 2`, 55 classes, passing the check)
-  and measured inside mqc's threaded Fock build on the msn slice at
-  6-31G*: d-touching quartets 118 s against 47 s on Rys, 2.5x slower, so
-  d stays on Rys and the d kernels are not committed.  The candidate for
-  d and above is a GEMM-driven MMD in the SHARK form (Neese, JCC 2023,
-  44, 381), not these kernels tuned.  The driver errors out beyond the
-  generated classes rather than falling back; `rotaxis_supported` is the
-  caller's question to ask first.
-* Timed against `int2e_cart` over all quartets of 6-31G and 6-311G** on
-  C2H6 (20 repeats each), Cartesian, per quartet: total l 0 is 1.33x Rys,
-  l 1 1.39x, l 2 1.26x, l 3 0.83x, l 4 0.78x (all s/p/L; the l 3-4 rows
-  are the p-heavy classes).  The first driver allocated its pair tables
-  and transforms per call and measured parity at l <= 1; automatic arrays
-  and fixed transforms moved it to 1.25x at l 1, and -fstack-arrays on the
-  driver (gfortran heap-allocates automatic arrays otherwise; malloc and
-  free were 7% of the instructions) to 1.39x.  What is left, by callgrind:
-  exp for the pair weights and erf in the Boys closed form are ~30%, the
-  kernels ~20%, the rest of the driver diffuse.  Inside a threaded Fock build (mqc, msn slice, 6-31G,
-  16 threads) the s/p/L path measured 1.6x over Rys even with that first
-  driver, and d-touching quartets 2.5x slower -- so d stays on Rys there.
+  `generate.py --lmax 2` still produces the 55 with d, and they agree with
+  Rys to 8e-14 on triglycine in 6-31G*, but the HGP path does every one of
+  the 34 others faster and in a third of the source, so d belongs there (`doc/HGP.md` §9).  The driver errors
+  out beyond the generated classes rather than falling back;
+  `rotaxis_supported` is the caller's question to ask first.
+* Timings are in `doc/HGP.md` §10, beside the other paths'.

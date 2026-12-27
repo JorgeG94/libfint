@@ -1,17 +1,15 @@
 # Obara–Saika with the Head-Gordon–Pople split
 
 A third route to the four-centre Coulomb integrals, beside Rys quadrature
-and the rotated-axis McMurchie–Davidson kernels. It exists because the
-rotated-axis path stops paying above p: measured inside a threaded Fock
-build, its d-touching quartets ran 2.5x slower than Rys while its s, p and
-L quartets ran 1.75x faster.
+and the rotated-axis McMurchie–Davidson kernels. It is the path for any
+quartet with a d shell, where the rotated-axis factorisation stops paying.
 
 Like the rotated-axis kernels, none of this is written by hand.
 `scripts/hgp/` carries the recurrences, emits one Fortran module per class
 into `src/hgp/`, and — before any Fortran exists —
-`scripts/hgp/check_numeric.py` evaluates the recurrence graph numerically
-and compares it against an independent McMurchie–Davidson reference. That
-check agrees to 2e-14 over 4148 values across every class through (dd|dd).
+`scripts/hgp/check_numeric.py` evaluates exactly the steps the emitter
+writes out and compares them against an independent McMurchie–Davidson
+reference. That check agrees to 3e-15 over 5040 values, (dd|dd) included.
 
 ## 1. The two recurrences
 
@@ -51,7 +49,7 @@ what lost to Rys.
 | class | rotated-axis carried | HGP carries | components |
 |---|---|---|---|
 | pppp | 143 | 81 | 81 |
-| LdLd | 1384 | 400 | 576 |
+| LdLd | 1384 | 256 | 576 |
 | ppdd | 1050 | 279 | 324 |
 | dddd | 4351 | 961 | 1296 |
 
@@ -60,18 +58,41 @@ what lost to Rys.
 The generator emits the recurrence, not its solution. Each intermediate is
 a node computed once from earlier nodes, so common subexpressions are
 shared by construction and the emitted code is straight-line arithmetic
-whose length is the node count: 2330 vertical and 6254 transfer nodes for
+whose length is the node count: 2498 vertical and 158 transfer lines for
 (dd|dd), against the 96k expanded terms the other approach produced for
-the same class. This is the lesson from that attempt applied directly.
+the same class.
 
-Those runs are split into contained procedures of at most a few hundred
-statements each. Emitted as one procedure, (dd|dd) took gfortran 577 s and
-0.91 GB for the single file, because an optimiser's cost per procedure is
-badly superlinear in its length; a build that overruns a CI job's budget is
-killed, and ninja reports that as "interrupted by user". Split, the same
-file takes 27 s and 0.41 GB. It costs nothing at run time -- the procedures
-reach everything by host association, the values live in the same arrays
-either way, and the Fock-build timings are unchanged to the third digit.
+Three choices in `scripts/hgp/lanes.py` keep the vertical part short:
+
+* **The direction stepped down** is the one that shares most: an axis with
+  exponent 1 and nothing on the other side needs two terms, where one with
+  exponent 2 needs four and one shared with the other pair five.
+* **Ket first or bra first**, whichever is cheaper for the class. Building
+  up the ket last-in-first-out saves a quarter of (dd|LL) and costs a
+  little on (dd|ds).
+* **[e|f]^(m) − (rho/p) [e|f]^(m+1) is a node of its own**, since up to
+  three lines want the same one.
+
+(dd|dd) goes from 8122 terms to 6755, (dd|LL) from 2200 to about 1470.
+
+## 3b. Everything is SIMD over something
+
+* **Vertical:** four ket primitives side by side under one bra primitive.
+  The Boys function is one table lookup per lane and a SIMD downward
+  recursion, shared with the rotated-axis kernels. (dd|dd) is the exception
+  and runs one lane: its pairs have a single primitive in practically every
+  basis, and empty lanes only push the intermediates out of the L1 cache.
+* **Transfers:** the ket transfer does the same thing to every [e0| row, so
+  the rows are the SIMD index, those of both coefficient types of an L
+  shell and all in one pass. Then the block is transposed, once, and the
+  bra transfer runs over all ket components. Written out component by
+  component these were 6254 scalar lines of (dd|dd) and most of its time.
+* **Cartesian to spherical:** the same, folded in between: the ket's d
+  shells are transformed before the bra transfer, which then has less to do.
+
+The vertical lines are split over procedures of 200 each, because an
+optimiser's cost per procedure grows faster than its length. The 55 files
+are 1.6 MB and compile in under a minute on four cores.
 
 ## 4. Shell kinds
 
@@ -80,8 +101,8 @@ generator, an L shell being one four-component slot carrying s and p on
 shared exponents with a coefficient column for each. The vertical
 recurrence is shared across an L shell's two angular momenta, and only the
 transfers and the contraction weights differ per coefficient type, so an
-(LL|LL) class runs one vertical recurrence and sixteen small transfer
-blocks.
+(LL|LL) class runs one vertical recurrence, contracts the rows and columns
+each type pair needs, and transfers them all together.
 
 Classes are canonical with the **higher** kind first in each pair, since
 that is the direction the transfers run. This is the reverse of the
@@ -116,31 +137,16 @@ contracted basis. The geometric part — 2π^{5/2} exp(−μR_AB²) exp(−νR_C
 
 ## 6. Numerics
 
-The Boys function is the same guarded routine the rotated-axis kernels use,
-and it now has three branches rather than two.
+The Boys function is the rotated-axis kernels' table (`ROT_AXIS_MMD.md`
+§7): the highest order from a polynomial, the rest by downward recursion.
 
-* Below the turnover point, the ascending series. libcint's closed form
-  cancels catastrophically for F_1 at a tiny argument, which the Rys path
-  never asks for.
-* Above t = 50, a closed form with no library calls at all: exp(−t) is
-  under 2e-22 there and erf(√t) is 1 to better than that, so
-  F_0 = √π/(2√t) and the rest is (2i−1)/(2t) upward. This matters because
-  a screened Fock build spends much of its time on distant pairs, and
-  profiled inside one, libm's erf and exp were 12 s of 101 s on this path
-  against a Rys path that calls neither.
-* In between, the closed form as before.
+## 7. The driver
 
-## 7. The scatter
-
-Written the obvious way -- one flat loop per slot, splitting the index
-back into a component and a contraction with `mod` and `/` -- the scatter
-costs eight integer divisions per output element. Profiled inside a Fock
-build, `one_block` was then the largest single item in the run, 29% of CPU
-and larger than any integral kernel. Walking component-then-contraction
-directly and carrying the strides and normalisation products down the loop
-nest removes every division, and it is what took the d classes from behind
-Rys to ahead of it. The rotated-axis driver had the same scatter and the
-same fix.
+It is written to cost less than a light kernel, which is a few hundred
+nanoseconds: no allocation, no libm call per primitive pair (exp is a SIMD
+polynomial), no division per output element, and the normalisation folded
+into the pair weights. `cint_pair_lanes` has the parts the rotated-axis
+driver shares.
 
 ## 7b. Gradients
 
@@ -226,9 +232,9 @@ depends on what the generator was last run over.
 ## 8. Status
 
 * Coulomb (ab|cd) only, Cartesian and spherical, contracted and generally
-  contracted, L shells. No range separation, no derivatives, no 3-centre.
+  contracted, L shells. No range separation, no 3-centre.
 * All 55 canonical classes through d are generated and pass `hgp_check`
-  against the Rys path: 1,324,167 values, worst scaled difference 4.6e-14,
+  against the Rys path: 1,324,167 values, worst scaled difference 4.8e-14,
   tolerance 1e-12. It is a different algorithm, so it cannot be
   bit-identical.
 * Public ABI: `libcint_2e_hgp_cart/sph` with the `libcint_2e_*` argument
@@ -237,92 +243,49 @@ depends on what the generator was last run over.
   is safe under an OpenMP loop over quartets. Which path a quartet takes is
   the caller's decision, not libfint's.
 
-## 9. Why this does not replace the rotated-axis path
+## 9. Which path for which quartet
 
-Profiled on the same molecule and basis, the HGP s/p kernels burn about
-four times the CPU of the rotated-axis ones on the same quartets, with the
-drivers within a second of each other. That is not a defect, and counting
-the arithmetic by loop level says why:
+Rotated-axis at s, p and L, HGP for anything touching d.
 
-| class | rot-axis per prim quartet | per ket prim | per quartet | HGP per prim quartet | per quartet |
-|---|---|---|---|---|---|
-| sssp | 3 | 4 | 5 | 6 | 0 |
-| spsp | 8 | 18 | 16 | 33 | 0 |
-| sppp | 15 | 104 | 80 | 120 | 54 |
-| pppp | 43 | 549 | 271 | 402 | 324 |
+The two are level at s, p and L: the rotated frame does less per primitive
+quartet and so wins where the contraction is deep, HGP has the lighter
+once-per-quartet part and wins where it is shallow. Over a whole Fock build
+the difference is a few percent either way.
 
-The innermost loop is the whole story. The rotated frame collapses a bra
-pair's geometry to two scalars, so what has to happen per primitive quartet
-is 43 fused multiply-adds for (pp|pp) and the component-specific work moves
-out a level, to per ket primitive. HGP has no such collapse: it builds the
-entire [e0|f0] set at every primitive quartet, 402 terms. With n primitive
-pairs a side that is 43n² + 549n against 402n², which at n = 9 is the
-factor of four the profile measures.
+With d it is not close. The rotated-axis kernels must multiply out the
+rotation of every component once per quartet, and that grows with the
+product of all four shells, while the HGP transfers grow with the pairs.
+Both generated the same way, µs per quartet, triglycine in 6-31G*:
 
-Above d the comparison inverts, and for the reason in §2: what the
-rotated-axis factorisation must carry across the contraction explodes,
-4351 accumulators over 96k terms for (dd|dd), while HGP's stays at 961.
+| class | rotated-axis | HGP |
+|---|---|---|
+| (ds\|Ls) | 0.93 | 0.71 |
+| (dL\|LL) | 4.07 | 2.04 |
+| (dL\|dL) | 6.73 | 3.05 |
+| (dd\|LL) | 7.33 | 2.97 |
+| (dd\|dL) | 12.3 | 4.55 |
+| (dd\|dd) | 26.5 | 6.13 |
 
-So the two are complements rather than competitors, and a per-quartet
-hybrid — rotated-axis at s, p and L, HGP for anything touching d — is the
-right architecture rather than a stopgap. Measured in a Fock build it is
-the fastest of the four paths, 1.50x Rys on 6-31G*.
+## 10. Timings
 
-A rotated-frame HGP is possible and would prune six of the eighteen
-geometric symbols (P−A loses x and y, A−B likewise, Q−C and C−D lose y),
-which is a 24–32% cut in emitted arithmetic. Worth having at d. It does
-not change the low-l picture: 27% off 402 is still far above 43.
+`test/fock_bench` builds a Fock matrix over all four paths, Schwarz
+screened, same density and same screening for each, so the only variable is
+which routine evaluates the quartet. Water clusters, STO-3G, optionally with
+a d shell on every oxygen. One thread of a 2.8 GHz Xeon, gfortran 13, the
+default Release build (SSE2 only), seconds and ratio to Rys:
 
-## 10. Measured in a Fock build
+| waters | d | functions | Rys | rot-axis | HGP | hybrid |
+|---|---|---|---|---|---|---|
+| 8 | no | 56 | 0.534 | 0.147 (3.6x) | 0.170 (3.2x) | 0.147 (3.6x) |
+| 8 | yes | 96 | 1.219 | 0.832 (1.5x) | 0.441 (2.8x) | 0.422 (2.9x) |
+| 24 | yes | 288 | 25.25 | 17.13 (1.5x) | 9.53 (2.7x) | 9.13 (2.8x) |
 
-`test/fock_bench` builds a Fock matrix over all four paths -- Schwarz
-screened, threaded over shell quartets, same density and same screening for
-each -- so the only variable is which routine evaluates the quartet. Water
-clusters, STO-3G, which puts an L shell on every oxygen, optionally with a
-d shell so the d-touching classes appear at all. Four threads.
+With `-march=native` (AVX2 and FMA) the hybrid on the second row takes
+0.302 s, 4.1x Rys. The kernels are the one part of the library that gains
+much from that flag. It changes the last bits of the Rys path, so it is the
+caller's choice.
 
-With d, ratio to Rys in brackets:
-
-| waters | functions | Rys s | rot-axis s | HGP s | hybrid s |
-|---|---|---|---|---|---|
-| 8 | 96 | 0.448 | 0.353 (1.27x) | 0.349 (1.29x) | 0.316 (1.42x) |
-| 32 | 384 | 18.46 | 13.71 (1.35x) | 13.12 (1.41x) | 11.86 (1.56x) |
-| 64 | 768 | 112.3 | 81.44 (1.38x) | 77.08 (1.46x) | 69.52 (1.62x) |
-
-Without the d shell, so every quartet is s, p or L -- 32 waters, 224
-functions: Rys 8.92 s, rotated-axis 4.13 s (2.16x), HGP 5.42 s (1.65x).
-
-Two things to read out of that. The hybrid's margin grows with system size,
-1.42x to 1.62x, because screening removes the diffuse far-field quartets
-that all paths do cheaply and leaves the ones where the kernels differ. And
-the second row is the §9 argument at full strength: on a basis that is
-nothing but s, p and L, the rotated-axis path is 2.16x Rys and half a turn
-ahead of HGP, which is exactly what a ten-times-lighter innermost loop buys.
-
-The four paths agree on the assembled matrix to 2e-12 scaled at every size.
-
-## 11. Timing, so far
-
-Per quartet against `int2e_cart`, Cartesian, on a **generally contracted**
-basis: carbon with 9 primitives into 3 s contractions and 4 into 2 p,
-cc-pVDZ's shape, which is the case that separates the algorithms.
-
-| total l | Rys µs | rotated-axis µs | HGP µs | HGP/Rys |
-|---|---|---|---|---|
-| 0 | 105.6 | 63.7 | 62.9 | 1.68 |
-| 1 | 65.2 | 40.4 | 40.4 | 1.61 |
-| 2 | 40.0 | 24.7 | 25.4 | 1.57 |
-| 3 | 24.3 | 20.7 | 21.9 | 1.11 |
-| 4 | 20.3 | 25.8 | 19.8 | 1.02 |
-
-HGP is ahead of Rys at every angular momentum here and tracks the
-rotated-axis path closely, overtaking it at total l 4 where that path
-falls behind. Getting the d classes over the line took the scatter fix in
-§7 rather than anything in the recurrences.
-
-**Take any per-quartet harness with salt.** This one rated the rotated-axis
-path at parity where a threaded Fock build measured 1.75x. It also missed
-the staged-contraction defect in §5 entirely, because every basis it had
-was segmented — the case only appears once a shell has more than one
-contraction. A Fock build over a contracted basis is the verdict; nothing
-should be routed by default until one says so.
+**Take any per-quartet harness with salt.** An earlier one rated the
+rotated-axis path at parity where a threaded Fock build measured 1.75x, and
+missed that contraction must be staged (§5), because every basis it had was
+segmented. A Fock build over a contracted basis is the verdict.

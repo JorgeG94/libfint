@@ -19,10 +19,16 @@
 !      each pair and between the pairs, where an L shell is one four-
 !      component slot whose s and p share the primitive loops;
 !   2. build the local frame and the two primitive-pair tables;
+!      ket pairs come in lanes, blocks of VL primitives side by side, which
+!      is what the kernels run SIMD over;
 !   3. run the kernel, which returns the local-frame Cartesian block;
 !   4. rotate each index back to the lab frame -- composed with the
 !      Cartesian-to-spherical transform when a spherical block was asked
 !      for -- and scatter into the caller's layout.
+!
+! On an (ss|LL) of a few primitives the kernel is a few hundred
+! nanoseconds, so everything here is written to cost less than that: no
+! allocation, no libm call per primitive pair, no division per element.
 !
 ! It is NOT bit-identical to the Rys path and cannot be: it is a different
 ! algorithm.  rotaxis_check holds it to the Rys path at a tolerance that is
@@ -30,36 +36,23 @@
 !
 module cint_rotaxis_2e
    use cint_const, only: dp
-   use cint_bas, only: cint_len_cart, cint_bas_is_sp, &
-                       ATOM_OF, ANG_OF, NPRIM_OF, NCTR_OF, PTR_EXP, PTR_COEFF, &
-                       PTR_COORD, ATM_SLOTS, BAS_SLOTS, NF_SP
-   use cint_g1e, only: cint_common_fac_sp
-   use cint_envs, only: PTR_EXPCUTOFF, EXPCUTOFF, MIN_EXPCUTOFF
+   use cint_bas, only: ANG_OF, BAS_SLOTS, cint_bas_is_sp
    use cint_tab_cart2sph, only: g_trans_cart2sph
    use cint_workspace, only: cint_ws
+   use cint_rotaxis_lanes, only: VL
+   use cint_pair_lanes, only: shell_t, load_shells, zero_block, prim_pairs, pair_weights, NF_KIND
    use cint_rotaxis_kernels, only: rotaxis_kernel, rotaxis_has_class, ROTAXIS_LMAX, &
-                                   ROTAXIS_KIND_S, ROTAXIS_KIND_P, ROTAXIS_KIND_L, ROTAXIS_KIND_D
+                                   ROTAXIS_KIND_D
    implicit none
    private
 
    public :: int2e_rotaxis_cart, int2e_rotaxis_sph, rotaxis_supported
 
-   ! Start of each l's block in g_trans_cart2sph (the (m, f) layout at
-   ! offset + m*nf + f), as cint_cart2sph has it.
-   integer, parameter :: C2S_OFFSET(0:15) = [ &
-      0, 1, 10, 40, 110, 245, 476, 840, 1380, 2145, 3190, 4576, 6370, 8645, 11480, 14960 ]
+   ! Where the d block starts in g_trans_cart2sph, (m, f) at offset + 6 m + f.
+   integer, parameter :: C2S_D = 10
 
    real(dp), parameter :: PI = 3.14159265358979323846_dp
    real(dp), parameter :: TWO_PI_52 = 2.0_dp * PI**2 * sqrt(PI)
-
-   ! One shell of the quartet, as the driver sees it.  `rank` is the kind
-   ! rank the kernels are ordered by; `ntype` the number of coefficient
-   ! column blocks (2 for an L shell: s columns then p columns).
-   type shell_t
-      integer  :: l, nprim, nctr, pe, pc, rank, ntype
-      logical  :: sp
-      real(dp) :: r(3)
-   end type shell_t
 
 contains
 
@@ -82,7 +75,7 @@ contains
       real(dp), intent(in)    :: env(0:)
       type(cint_ws), intent(inout) :: ws
       logical :: has_value
-      has_value = rotaxis_drv(out, dims, shls, atm, natm, bas, nbas, env, .false.)
+      has_value = rotaxis_drv(out, dims, shls, atm, bas, env, .false.)
    end function int2e_rotaxis_cart
 
    function int2e_rotaxis_sph(out, dims, shls, atm, natm, bas, nbas, env, ws) result(has_value)
@@ -92,260 +85,231 @@ contains
       real(dp), intent(in)    :: env(0:)
       type(cint_ws), intent(inout) :: ws
       logical :: has_value
-      has_value = rotaxis_drv(out, dims, shls, atm, natm, bas, nbas, env, .true.)
+      has_value = rotaxis_drv(out, dims, shls, atm, bas, env, .true.)
    end function int2e_rotaxis_sph
 
    ! ---------------------------------------------------------------------
+   !
+   ! From here down the caller's arrays are assumed-size, so that no index is
+   ! multiplied by a stride.  An actual argument that is contiguous, as every
+   ! one is in practice, is passed on as it is.
 
-   function rotaxis_drv(out, dims, shls, atm, natm, bas, nbas, env, sph) result(has_value)
-      real(dp), intent(inout) :: out(0:)
-      integer,  intent(in)    :: dims(0:), shls(0:), natm, nbas
-      integer,  intent(in)    :: atm(0:), bas(0:)
-      real(dp), intent(in)    :: env(0:)
+   function rotaxis_drv(out, dims, shls, atm, bas, env, sph) result(has_value)
+      real(dp), intent(inout) :: out(0:*)
+      integer,  intent(in)    :: dims(0:3), shls(0:3)
+      integer,  intent(in)    :: atm(0:*), bas(0:*)
+      real(dp), intent(in)    :: env(0:*)
       logical,  intent(in)    :: sph
       logical :: has_value
 
       type(shell_t) :: sh(0:3)
-      integer  :: x, ia, pr, ncomp_out(0:3), dim(0:3)
-      integer  :: i, j, k, l
       real(dp) :: cutoff
 
-      do x = 0, 3
-         sh(x)%l     = bas(BAS_SLOTS*shls(x) + ANG_OF)
-         sh(x)%nprim = bas(BAS_SLOTS*shls(x) + NPRIM_OF)
-         sh(x)%nctr  = bas(BAS_SLOTS*shls(x) + NCTR_OF)
-         sh(x)%pe    = bas(BAS_SLOTS*shls(x) + PTR_EXP)
-         sh(x)%pc    = bas(BAS_SLOTS*shls(x) + PTR_COEFF)
-         sh(x)%sp    = cint_bas_is_sp(shls(x), bas)
-         ia = bas(BAS_SLOTS*shls(x) + ATOM_OF)
-         pr = atm(ATM_SLOTS*ia + PTR_COORD)
-         sh(x)%r = env(pr:pr+2)
-         sh(x)%ntype = 1
-         if (sh(x)%sp) then
-            ! s and p on shared exponents: coefficient columns 0..nctr-1 are
-            ! the s, nctr..2nctr-1 the p, and the output is [s p p p] per
-            ! contraction, spherical or not.
-            sh(x)%ntype = 2
-            sh(x)%rank = ROTAXIS_KIND_L
-            ncomp_out(x) = NF_SP
-         else
-            select case (sh(x)%l)
-            case (0); sh(x)%rank = ROTAXIS_KIND_S
-            case (1); sh(x)%rank = ROTAXIS_KIND_P
-            case (2); sh(x)%rank = ROTAXIS_KIND_D
-            case default
-               error stop "cint_rotaxis_2e: angular momentum beyond the generated kernels"
-            end select
-            if (sph) then
-               ncomp_out(x) = 2*sh(x)%l + 1
-            else
-               ncomp_out(x) = cint_len_cart(sh(x)%l)
-            end if
-         end if
-         dim(x) = ncomp_out(x) * sh(x)%nctr
-      end do
-
-      if (env(PTR_EXPCUTOFF) == 0.0_dp) then
-         cutoff = EXPCUTOFF
-      else
-         cutoff = max(MIN_EXPCUTOFF, env(PTR_EXPCUTOFF)) + 1.0_dp
-      end if
-
-      call one_block(out, dims, sh, ncomp_out, env, cutoff, sph, has_value)
+      call load_shells(shls, atm, bas, env, ROTAXIS_LMAX, sh, cutoff)
+      call one_block(out, dims, sh, env, cutoff, sph, has_value)
       ! the scatter writes every element of the block; only a screened-out
       ! quartet needs zeroing
-      if (.not. has_value) then
-         do l = 0, dim(3) - 1
-            do k = 0, dim(2) - 1
-               do j = 0, dim(1) - 1
-                  do i = 0, dim(0) - 1
-                     out(i + dims(0)*(j + dims(1)*(k + dims(2)*l))) = 0.0_dp
-                  end do
-               end do
-            end do
-         end do
-      end if
+      if (.not. has_value) call zero_block(out, dims, sh, sph)
    end function rotaxis_drv
 
    ! The quartet, computed in canonical order and scattered into `out`.
-   !
-   ! No allocation here: the pair tables, the block and its transform
-   ! scratch are automatic arrays sized by the quartet, which on a
-   ! (pp|pp) of a few primitives is a few kB of stack.  The first version
-   ! allocated all of them per call and that, not the kernel, was the
-   ! per-quartet floor.
-   subroutine one_block(out, dims, sh, ncomp_out, env, cutoff, sph, has_value)
-      real(dp), intent(inout) :: out(0:)
-      integer,  intent(in)    :: dims(0:)
+   subroutine one_block(out, dims, sh, env, cutoff, sph, has_value)
+      real(dp), intent(inout) :: out(0:*)
+      integer,  intent(in)    :: dims(0:3)
       type(shell_t), intent(in) :: sh(0:3)
-      integer,  intent(in)    :: ncomp_out(0:3)
-      real(dp), intent(in)    :: env(0:), cutoff
+      real(dp), intent(in)    :: env(0:*)
+      real(dp), intent(in)    :: cutoff
       logical,  intent(in)    :: sph
       logical,  intent(out)   :: has_value
+      integer :: a, b, c, d, t, npb, npk
 
-      integer  :: perm(0:3), m, t, code
-      integer  :: nf(0:3), nout(0:3), nctr(0:3), rk(0:3)
-      real(dp) :: rot(3, 3), gc(3), cl(3), rab, rcd, tmat(6, 6)
-      real(dp) :: fc(0:3, 0:9)
-      integer  :: nbra, nket, ncb, nck, ncomp, ncol, nb, na, npb, npk
-      integer  :: ia, ib, ic, id, cca, ccb, ccc, ccd, ostr(0:3)
-      integer  :: sa, sb, sc, sd, oa, ob, oc, od, xd, yc, tb, ub, uc, ud, t0
-      real(dp) :: fb, fcc, fd
-
-      ! 1. canonical order: ranks ascend within each pair, then the pairs.
-      perm = [0, 1, 2, 3]
-      rk = sh%rank
-      if (rk(perm(0)) > rk(perm(1))) call iswap(perm(0), perm(1))
-      if (rk(perm(2)) > rk(perm(3))) call iswap(perm(2), perm(3))
-      if (rk(perm(0)) > rk(perm(2)) .or. &
-          (rk(perm(0)) == rk(perm(2)) .and. rk(perm(1)) > rk(perm(3)))) then
-         call iswap(perm(0), perm(2))
-         call iswap(perm(1), perm(3))
+      ! canonical order: ranks ascend within each pair, then the pairs.
+      a = 0; b = 1; c = 2; d = 3
+      if (sh(a)%rank > sh(b)%rank) then
+         a = 1; b = 0
       end if
-      code = 0
-      do m = 0, 3
-         code = 10*code + rk(perm(m))
-         nctr(m) = sh(perm(m))%nctr
-         nout(m) = ncomp_out(perm(m))
-         if (sh(perm(m))%sp) then
-            nf(m) = NF_SP
-            ! the s component carries the s normalisation, the p the p's
-            fc(m, 0) = cint_common_fac_sp(0)
-            fc(m, 1:3) = cint_common_fac_sp(1)
-         else
-            nf(m) = cint_len_cart(sh(perm(m))%l)
-            fc(m, 0:nout(m)-1) = cint_common_fac_sp(sh(perm(m))%l)
-         end if
-      end do
+      if (sh(c)%rank > sh(d)%rank) then
+         c = 3; d = 2
+      end if
+      npb = sh(a)%nprim*sh(b)%nprim
+      npk = sh(c)%nprim*sh(d)%nprim
+      t = (4*sh(a)%rank + sh(b)%rank) - (4*sh(c)%rank + sh(d)%rank)
+      ! A class of two equal pairs may be run either way round.  A block of
+      ! VL ket primitives costs about as much as 1.5 bra primitives under it.
+      if (t == 0) t = pair_cost(npb, npk) - pair_cost(npk, npb)
+      if (t > 0) then
+         t = a; a = c; c = t
+         t = b; b = d; d = t
+         t = npb; npb = npk; npk = t
+      end if
+      call quartet(out, dims, [a, b, c, d], sh(a), sh(b), sh(c), sh(d), env, cutoff, sph, &
+                   sh(a)%ntype*sh(b)%ntype, sh(a)%nctr*sh(b)%nctr, npb, &
+                   sh(c)%ntype*sh(d)%ntype, sh(c)%nctr*sh(d)%nctr, npk, has_value)
+   end subroutine one_block
+
+   ! Split off so that the automatic arrays take their sizes from the
+   ! canonical quartet (ab|cd): nt type pairs, nc contraction pairs and np
+   ! primitive pairs, for the bra (b) and the ket (k).
+   subroutine quartet(out, dims, perm, a, b, c, d, env, cutoff, sph, &
+                      ntb, ncb, npb, ntk, nck, npk, has_value)
+      real(dp), intent(inout) :: out(0:*)
+      integer,  intent(in)    :: dims(0:3), perm(0:3)
+      type(shell_t), intent(in) :: a, b, c, d
+      real(dp), intent(in)    :: env(0:*)
+      real(dp), intent(in)    :: cutoff
+      logical,  intent(in)    :: sph
+      integer,  intent(in)    :: ntb, ncb, npb, ntk, nck, npk
+      logical,  intent(out)   :: has_value
+
+      real(dp) :: bp(5*npb), kab(npb*ntb*ncb)
+      real(dp) :: kp(6*(npk + VL - 1)), emin((npk + VL - 1)/VL), kcd((npk + VL - 1)*ntk*nck)
+      ! three elements of slack: rotate_first stores four at a time
+      real(dp) :: blk(NF_KIND(a%rank)*NF_KIND(b%rank)*NF_KIND(c%rank)*NF_KIND(d%rank)*ncb*nck + 3)
+      real(dp) :: work(size(blk)), dmat(6, 6), rot(3, 3), gc(3), cl(3), rab2, rcd2
+      integer  :: rk(0:3), nf(0:3), nctr(0:3), nbra, nket, nkb, nb, na, m, code, nfd
+      logical  :: in_work
+
+      has_value = .false.
+      rk = [a%rank, b%rank, c%rank, d%rank]
+      code = 1000*rk(0) + 100*rk(1) + 10*rk(2) + rk(3)
       if (.not. rotaxis_has_class(code)) then
          error stop "cint_rotaxis_2e: quartet beyond the generated classes"
       end if
 
-      ncb = nctr(0)*nctr(1)
-      nck = nctr(2)*nctr(3)
-      npb = sh(perm(0))%nprim * sh(perm(1))%nprim
-      npk = sh(perm(2))%nprim * sh(perm(3))%nprim
-      ncomp = nf(0)*nf(1)*nf(2)*nf(3)
-      ncol  = ncb*nck
-      call body(sh(perm(0))%ntype*sh(perm(1))%ntype*ncb, npb, &
-                sh(perm(2))%ntype*sh(perm(3))%ntype*nck, npk, ncomp*ncol)
+      call local_frame(a%r, b%r, c%r, d%r, rot, rab2, rcd2, gc, cl)
+      call bra_pairs(a, b, env, rab2, cutoff, npb, bp, kab, nbra)
+      if (nbra == 0) return
+      call ket_pairs(c, d, env, rcd2, gc, cl, cutoff, npk, kp, emin, kcd, nket)
+      if (nket == 0) return
+      nkb = (nket + VL - 1)/VL
 
-   contains
+      ! the local-frame block, (a,b,c,d) with a fastest, then the
+      ! contraction columns (cA, cB, cC, cD) with cA fastest
+      call rotaxis_kernel(code, nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
+                          gc, cutoff, blk, has_value)
+      if (.not. has_value) return
 
-      ! Split off so the automatic arrays take their sizes from the
-      ! quartet; the host's variables are all visible here.
-      subroutine body(wb, npb, wk, npk, nblk)
-         integer, intent(in) :: wb, npb, wk, npk, nblk
-         real(dp) :: bp(5, npb), kab(wb, npb), kp(7, npk), kcd(wk, npk)
-         real(dp) :: blk(nblk), work(nblk)
-
-         ! 2. frame and pair tables
-         call local_frame(sh(perm(0))%r, sh(perm(1))%r, sh(perm(2))%r, sh(perm(3))%r, &
-                          rot, rab, rcd, gc, cl)
-         call bra_pairs(sh(perm(0)), sh(perm(1)), env, rab, cutoff, bp, kab, nbra)
-         call ket_pairs(sh(perm(2)), sh(perm(3)), env, rcd, gc, cl, cutoff, kp, kcd, nket)
-         has_value = .false.
-         if (nbra == 0 .or. nket == 0) return
-
-         ! 3. the kernel: the local-frame block, (a,b,c,d) with a fastest, then
-         !    the contraction columns (cA, cB, cC, cD) with cA fastest.  The
-         !    2 pi^(5/2) rides in the ket weights.
-         call rotaxis_kernel(code, nbra, ncb, bp, kab, nket, nck, kp, kcd, gc, cutoff, blk, has_value)
-         if (.not. has_value) return
-
-         ! 4. rotate each index back to the lab frame, composed with the
-         !    spherical transform when asked for.  An s index is the identity
-         !    and is skipped.
-         nb = 1
-         na = nf(1)*nf(2)*nf(3)*ncol
-         do m = 0, 3
-            if (nf(m) > 1) then
-               call index_matrix(sh(perm(m))%l, sh(perm(m))%sp, rot, sph, tmat, nout(m))
-               call transform_index(blk, nb, nf(m), nout(m), na, tmat, work)
+      ! Each index back to the lab frame, composed with the spherical
+      ! transform where asked for.  An s index is the identity.
+      nfd = 6
+      if (rk(1) == ROTAXIS_KIND_D .or. rk(3) == ROTAXIS_KIND_D) call d_matrix(rot, sph, dmat, nfd)
+      in_work = .false.
+      nf = NF_KIND(rk)
+      nb = 1
+      na = nf(1)*nf(2)*nf(3)*ncb*nck
+      do m = 0, 3
+         if (rk(m) == ROTAXIS_KIND_D) then
+            if (in_work) then
+               call transform_d(work, blk, nb, nfd, na, dmat)
+            else
+               call transform_d(blk, work, nb, nfd, na, dmat)
             end if
-            nb = nb * nout(m)
-            if (m < 3) na = na / nf(m+1)
-         end do
+            in_work = .not. in_work
+            nf(m) = nfd
+         else if (nf(m) > 1) then
+            if (nb > 1) then
+               if (in_work) then
+                  call rotate_p(work, nb, nf(m), na, rot)
+               else
+                  call rotate_p(blk, nb, nf(m), na, rot)
+               end if
+            else
+               ! the first index that is not s, so nothing has moved yet
+               call rotate_first(blk, work, nf(m), na, rot)
+               in_work = .true.
+            end if
+         end if
+         nb = nb*nf(m)
+         if (m < 3) na = na/nf(m+1)
+      end do
 
-         ! 5. scatter.  Canonical position m holds original slot perm(m); the
-         !    per-l normalisation goes on here because for an L shell it is
-         !    per component.
-         ! THE SCATTER, walked component-then-contraction so that no index
-         ! needs a division.  Written the obvious way -- one flat loop per
-         ! slot, splitting the index back out with mod and / -- it costs
-         ! eight integer divisions per output element, and profiled inside a
-         ! Fock build this routine was the largest single item in the run,
-         ! larger than any integral kernel.  The strides and the
-         ! normalisation products are carried down the nest instead.
-         ostr(0) = 1
-         ostr(1) = dims(0)
-         ostr(2) = dims(0)*dims(1)
-         ostr(3) = dims(0)*dims(1)*dims(2)
-         sa = ostr(perm(0)); sb = ostr(perm(1))
-         sc = ostr(perm(2)); sd = ostr(perm(3))
-         do ccd = 0, nctr(3) - 1
-            ud = nctr(2)*ccd
-            do id = 0, nout(3) - 1
-               od = (id + nout(3)*ccd)*sd
-               xd = nout(2)*id
-               fd = fc(3, id)
-               do ccc = 0, nctr(2) - 1
-                  uc = nctr(1)*(ccc + ud)
-                  do ic = 0, nout(2) - 1
-                     oc = od + (ic + nout(2)*ccc)*sc
-                     yc = nout(1)*(ic + xd)
-                     fcc = fd*fc(2, ic)
-                     do ccb = 0, nctr(1) - 1
-                        ub = nctr(0)*(ccb + uc)
-                        do ib = 0, nout(1) - 1
-                           ob = oc + (ib + nout(1)*ccb)*sb
-                           tb = nout(0)*(ib + yc)
-                           fb = fcc*fc(1, ib)
-                           do cca = 0, nctr(0) - 1
-                              t0 = tb + nb*(cca + ub)
-                              oa = ob + nout(0)*cca*sa
-                              do ia = 0, nout(0) - 1
-                                 out(oa + ia*sa) = blk(t0 + ia + 1)*fb*fc(0, ia)
+      nctr = [a%nctr, b%nctr, c%nctr, d%nctr]
+      if (in_work) then
+         call scatter(work, out, dims, perm, nf, nctr)
+      else
+         call scatter(blk, out, dims, perm, nf, nctr)
+      end if
+   end subroutine quartet
+
+   pure integer function pair_cost(nb, nk) result(c)
+      integer, intent(in) :: nb, nk
+      c = ((nk + VL - 1)/VL)*(2*nb + 3)
+   end function pair_cost
+
+   ! Canonical position m holds original slot perm(m).  Walked component
+   ! then contraction, with the strides carried down the nest.
+   subroutine scatter(blk, out, dims, perm, nf, nctr)
+      real(dp), intent(in)  :: blk(0:*)
+      real(dp), intent(inout) :: out(0:*)
+      integer,  intent(in)  :: dims(0:3), perm(0:3), nf(0:3), nctr(0:3)
+      integer :: ostr(0:3), sa, sb, sc, sd, oa, ob, oc, od, n
+      integer :: ia, ib, ic, id, ca, cb, cc, cd
+
+      ostr(0) = 1
+      ostr(1) = dims(0)
+      ostr(2) = dims(0)*dims(1)
+      ostr(3) = dims(0)*dims(1)*dims(2)
+      sa = ostr(perm(0)); sb = ostr(perm(1))
+      sc = ostr(perm(2)); sd = ostr(perm(3))
+      n = 0
+      do cd = 0, nctr(3) - 1
+         do cc = 0, nctr(2) - 1
+            do cb = 0, nctr(1) - 1
+               do ca = 0, nctr(0) - 1
+                  do id = 0, nf(3) - 1
+                     od = ca*nf(0)*sa + cb*nf(1)*sb + cc*nf(2)*sc + (id + nf(3)*cd)*sd
+                     do ic = 0, nf(2) - 1
+                        oc = od + ic*sc
+                        do ib = 0, nf(1) - 1
+                           ob = oc + ib*sb
+                           select case (nf(0))
+                           case (1)
+                              out(ob) = blk(n)
+                           case (3)
+                              out(ob) = blk(n); out(ob + sa) = blk(n+1); out(ob + 2*sa) = blk(n+2)
+                           case (4)
+                              out(ob) = blk(n); out(ob + sa) = blk(n+1)
+                              out(ob + 2*sa) = blk(n+2); out(ob + 3*sa) = blk(n+3)
+                           case default
+                              oa = ob
+                              do ia = 0, nf(0) - 1
+                                 out(oa) = blk(n + ia)
+                                 oa = oa + sa
                               end do
-                           end do
+                           end select
+                           n = n + nf(0)
                         end do
                      end do
                   end do
                end do
             end do
          end do
-      end subroutine body
-   end subroutine one_block
-
-   pure subroutine iswap(a, b)
-      integer, intent(inout) :: a, b
-      integer :: t
-      t = a; a = b; b = t
-   end subroutine iswap
+      end do
+   end subroutine scatter
 
    ! The local frame: columns of `rot` are the local x, y, z axes in lab
    ! coordinates, so x_lab = rot * x_loc.  z is along A->B; x is the part
    ! of C->D perpendicular to z, so CD lies in the xz plane; y = z cross x.
    ! gc holds (Rs, Rc, cy); cl is C in local coordinates.
-   subroutine local_frame(ra, rb, rc, rd, rot, rab, rcd, gc, cl)
+   pure subroutine local_frame(ra, rb, rc, rd, rot, rab2, rcd2, gc, cl)
       real(dp), intent(in)  :: ra(3), rb(3), rc(3), rd(3)
-      real(dp), intent(out) :: rot(3, 3), rab, rcd, gc(3), cl(3)
+      real(dp), intent(out) :: rot(3, 3), rab2, rcd2, gc(3), cl(3)
       real(dp) :: zh(3), xh(3), yh(3), ab(3), cd(3), w(3), wn, dl(3)
       integer  :: kmin
 
       ab = rb - ra
-      rab = sqrt(sum(ab*ab))
-      if (rab > 0.0_dp) then
-         zh = ab / rab
+      rab2 = sum(ab*ab)
+      if (rab2 > 0.0_dp) then
+         zh = ab*(1.0_dp/sqrt(rab2))
       else
          zh = [0.0_dp, 0.0_dp, 1.0_dp]
       end if
       cd = rd - rc
-      rcd = sqrt(sum(cd*cd))
+      rcd2 = sum(cd*cd)
       w = cd - sum(cd*zh)*zh
-      wn = sqrt(sum(w*w))
-      if (wn > 1.0e-12_dp * max(rcd, 1.0_dp)) then
-         xh = w / wn
+      wn = sum(w*w)
+      if (wn > 1.0e-24_dp * max(rcd2, 1.0_dp)) then
+         xh = w*(1.0_dp/sqrt(wn))
       else
          ! CD parallel to AB (or a point): any x perpendicular to z will
          ! do.  Take the lab axis least aligned with z and project.
@@ -364,209 +328,208 @@ contains
       gc(3) = cl(2)                ! cy
    end subroutine local_frame
 
-   ! The bra pair table and its weights.  kab is (ntt*ncb, nbra): for the
-   ! contraction pair cc = ci + nctr_a*cj and the coefficient-type pair
-   ! tt = ta + ntype_a*tb, the weight c_a(ta,ci) c_b(tb,cj) exp(-mu R^2)/p
-   ! sits at tt + ntt*cc + 1; a plain shell has one type and the layout is
-   ! kab(cc+1, pair).
-   subroutine bra_pairs(sa, sb, env, rab, cutoff, bp, kab, nbra)
+   ! The bra pair table: p, 1/(2p), P-A and P-B along z, mu R^2, each a
+   ! column over the pairs, and the weights.
+   subroutine bra_pairs(sa, sb, env, rab2, cutoff, np, bp, kab, nbra)
       type(shell_t), intent(in) :: sa, sb
-      real(dp), intent(in)  :: env(0:), rab, cutoff
-      real(dp), intent(out) :: bp(5, *), kab(sa%ntype*sb%ntype*sa%nctr*sb%nctr, *)
+      real(dp), intent(in)    :: env(0:*)
+      real(dp), intent(in)  :: rab2, cutoff
+      integer,  intent(in)  :: np
+      real(dp), intent(out) :: bp(*), kab(*)
       integer,  intent(out) :: nbra
-      integer  :: ia, ib, ci, cj, ta, tb, ntt
-      real(dp) :: a, b, p, eab, e
+      integer  :: i, n, ja(np+VL), jb(np+VL)
+      real(dp) :: a(np+VL), b(np+VL), rp(np+VL), eab(np+VL), w(np+VL), rab
 
-      ntt = sa%ntype * sb%ntype
-      nbra = 0
-      do ib = 0, sb%nprim - 1
-         b = env(sb%pe + ib)
-         do ia = 0, sa%nprim - 1
-            a = env(sa%pe + ia)
-            p = a + b
-            eab = a*b/p * rab*rab
-            if (eab > cutoff) cycle
-            nbra = nbra + 1
-            bp(1, nbra) = p
-            bp(2, nbra) = 0.5_dp/p
-            bp(3, nbra) = b*rab/p
-            bp(4, nbra) = b*rab/p - rab
-            bp(5, nbra) = eab
-            e = exp(-eab)/p
-            do cj = 0, sb%nctr - 1
-               do ci = 0, sa%nctr - 1
-                  do tb = 0, sb%ntype - 1
-                     do ta = 0, sa%ntype - 1
-                        kab(ta + sa%ntype*tb + ntt*(ci + sa%nctr*cj) + 1, nbra) = e &
-                           * env(sa%pc + (ta*sa%nctr + ci)*sa%nprim + ia) &
-                           * env(sb%pc + (tb*sb%nctr + cj)*sb%nprim + ib)
-                     end do
-                  end do
-               end do
-            end do
-         end do
+      call prim_pairs(sa, sb, env, rab2, cutoff, n, ja, jb, a, b, rp, eab, w)
+      nbra = n
+      if (n == 0) return
+      rab = sqrt(rab2)
+      !$omp simd
+      do i = 1, n
+         bp(i)       = a(i) + b(i)
+         bp(i + n)   = 0.5_dp*rp(i)
+         bp(i + 2*n) = b(i)*rab*rp(i)
+         bp(i + 3*n) = -a(i)*rab*rp(i)
+         bp(i + 4*n) = eab(i)
       end do
+      call pair_weights(sa, sb, env, n, ja, jb, w, n, kab)
    end subroutine bra_pairs
 
-   subroutine ket_pairs(sc, sd, env, rcd, gc, cl, cutoff, kp, kcd, nket)
+   ! The ket pair table, in columns whose length m is a whole number of
+   ! lane blocks: q, 1/(2q), c/q, d/q, and Q along x and z.  The lanes past
+   ! nket repeat the last primitive with no weight.  emin is the smallest
+   ! nu R^2 in a block, which is what a bra primitive is screened against.
+   subroutine ket_pairs(sc, sd, env, rcd2, gc, cl, cutoff, np, kp, emin, kcd, nket)
       type(shell_t), intent(in) :: sc, sd
-      real(dp), intent(in)  :: env(0:), rcd, gc(3), cl(3), cutoff
-      real(dp), intent(out) :: kp(7, *), kcd(sc%ntype*sd%ntype*sc%nctr*sd%nctr, *)
+      real(dp), intent(in)    :: env(0:*)
+      real(dp), intent(in)  :: rcd2, gc(3), cl(3), cutoff
+      integer,  intent(in)  :: np
+      real(dp), intent(out) :: kp(*), emin(*), kcd(*)
       integer,  intent(out) :: nket
-      integer  :: ic, id, ck, jl, tc, td, ntt
-      real(dp) :: c, d, q, ecd, e, yd
+      integer  :: i, n, m, jc(np + VL), jd(np + VL)
+      real(dp) :: c(np + VL), d(np + VL), rq(np + VL), ecd(np + VL), w(np + VL), yd
 
-      ntt = sc%ntype * sd%ntype
-      nket = 0
-      do id = 0, sd%nprim - 1
-         d = env(sd%pe + id)
-         do ic = 0, sc%nprim - 1
-            c = env(sc%pe + ic)
-            q = c + d
-            ecd = c*d/q * rcd*rcd
-            if (ecd > cutoff) cycle
-            nket = nket + 1
-            yd = d/q
-            kp(1, nket) = q
-            kp(2, nket) = 0.5_dp/q
-            kp(3, nket) = c/q
-            kp(4, nket) = yd
-            kp(5, nket) = cl(1) + yd*gc(1)
-            kp(6, nket) = cl(3) + yd*gc(2)
-            kp(7, nket) = ecd
-            e = TWO_PI_52 * exp(-ecd)/q
-            do jl = 0, sd%nctr - 1
-               do ck = 0, sc%nctr - 1
-                  do td = 0, sd%ntype - 1
-                     do tc = 0, sc%ntype - 1
-                        kcd(tc + sc%ntype*td + ntt*(ck + sc%nctr*jl) + 1, nket) = e &
-                           * env(sc%pc + (tc*sc%nctr + ck)*sc%nprim + ic) &
-                           * env(sd%pc + (td*sd%nctr + jl)*sd%nprim + id)
-                     end do
-                  end do
-               end do
-            end do
-         end do
+      call prim_pairs(sc, sd, env, rcd2, cutoff, n, jc, jd, c, d, rq, ecd, w)
+      nket = n
+      if (n == 0) return
+      m = VL*((n + VL - 1)/VL)
+      do i = n + 1, m
+         c(i) = c(n); d(i) = d(n); rq(i) = rq(n); ecd(i) = ecd(n)
+         jc(i) = jc(n); jd(i) = jd(n); w(i) = 0.0_dp
       end do
+      !$omp simd private(yd)
+      do i = 1, m
+         yd = d(i)*rq(i)
+         kp(i)       = c(i) + d(i)
+         kp(i + m)   = 0.5_dp*rq(i)
+         kp(i + 2*m) = c(i)*rq(i)
+         kp(i + 3*m) = yd
+         kp(i + 4*m) = cl(1) + yd*gc(1)
+         kp(i + 5*m) = cl(3) + yd*gc(2)
+         w(i) = TWO_PI_52*w(i)
+      end do
+      do i = 1, m/VL
+         emin(i) = minval(ecd(VL*(i-1)+1:VL*i))
+      end do
+      call pair_weights(sc, sd, env, m, jc, jd, w, m, kcd)
    end subroutine ket_pairs
 
-   ! Position of the Cartesian function x^lx y^ly z^lz in libcint's order.
-   pure integer function cart_index(lx, ly, lz) result(idx)
-      integer, intent(in) :: lx, ly, lz
-      integer :: l, k
-      l = lx + ly + lz
-      idx = 0
-      do k = l, lx + 1, -1
-         idx = idx + (l - k + 1)
-      end do
-      idx = idx + (l - lx - ly)
-   end function cart_index
-
-   ! The matrix that takes the local-frame Cartesian components of one
-   ! index to the lab frame -- and on to spherical when `sph` -- so that
-   ! out(I) = sum_J tmat(I, J) loc(J), in the leading nout x nf of tmat.
-   ! p is rot itself; L is 1 (+) rot; a lab Cartesian x^i y^j z^k of a d is
-   ! the product of the corresponding rows of rot expanded as a polynomial
-   ! in the local components.
-   subroutine index_matrix(l, is_sp, rot, sph, tmat, nout)
-      integer,  intent(in)  :: l
-      logical,  intent(in)  :: is_sp
+   ! The matrix that takes the six local-frame d components to the lab ones
+   ! -- or on to the five spherical ones -- as out(i) = sum_j t(i, j) loc(j).
+   ! A lab x^i y^j z^k is the product of two rows of rot, expanded as a
+   ! polynomial in the local components.
+   subroutine d_matrix(rot, sph, t, nout)
       real(dp), intent(in)  :: rot(3, 3)
       logical,  intent(in)  :: sph
-      real(dp), intent(out) :: tmat(6, 6)
+      real(dp), intent(out) :: t(6, 6)
       integer,  intent(out) :: nout
-      real(dp) :: mrot(6, 6)
-      integer :: nf, nd, ix, iy, iz, row, dir, co, m, f, ff, a, b
-      integer :: ex(3), fa(3), fb(3)
+      ! xx, xy, xz, yy, yz, zz: libcint's order
+      integer, parameter :: D1(6) = [1, 1, 1, 2, 2, 3], D2(6) = [1, 2, 3, 2, 3, 3]
+      real(dp) :: c(6, 6)
+      integer  :: i, j, m
 
-      if (is_sp) then
-         nout = NF_SP
-         tmat(1:4, 1:4) = 0.0_dp
-         tmat(1, 1) = 1.0_dp
-         tmat(2:4, 2:4) = rot
+      do j = 1, 6
+         do i = 1, 6
+            c(i, j) = rot(D1(i), D1(j))*rot(D2(i), D2(j))
+            if (D1(j) /= D2(j)) c(i, j) = c(i, j) + rot(D1(i), D2(j))*rot(D2(i), D1(j))
+         end do
+      end do
+      if (.not. sph) then
+         nout = 6
+         t = c
          return
       end if
-      select case (l)
-      case (1)
-         nout = 3
-         tmat(1:3, 1:3) = rot
-         return
-      case (2)
-         ! x^i y^j z^k (lab) = (r_i . x)(r_j . x) summed: for the two lab
-         ! factors dir1, dir2 the local monomial e_a + e_b gets rot(dir1,a)
-         ! rot(dir2,b).
-         nf = 6
-         mrot(1:6, 1:6) = 0.0_dp
-         row = 0
-         do ix = 2, 0, -1
-            do iy = 2 - ix, 0, -1
-               iz = 2 - ix - iy
-               row = row + 1
-               ex = [ix, iy, iz]
-               ! the two factors' directions
-               fa = 0; fb = 0
-               dir = 0
-               do m = 1, 3
-                  do f = 1, ex(m)
-                     dir = dir + 1
-                     if (dir == 1) fa(1) = m
-                     if (dir == 2) fb(1) = m
-                  end do
-               end do
-               do a = 1, 3
-                  do b = 1, 3
-                     m = cart_index(merge(1,0,a==1) + merge(1,0,b==1), &
-                                    merge(1,0,a==2) + merge(1,0,b==2), &
-                                    merge(1,0,a==3) + merge(1,0,b==3))
-                     mrot(row, m + 1) = mrot(row, m + 1) + rot(fa(1), a) * rot(fb(1), b)
-                  end do
-               end do
+      nout = 5
+      t = 0.0_dp
+      do j = 1, 6
+         do i = 1, 6
+            do m = 1, 5
+               t(m, j) = t(m, j) + g_trans_cart2sph(C2S_D + 6*(m - 1) + i - 1)*c(i, j)
             end do
          end do
-      case default
-         error stop "cint_rotaxis_2e: index_matrix beyond d"
-      end select
+      end do
+   end subroutine d_matrix
 
-      if (sph) then
-         nd = 2*l + 1
-         co = C2S_OFFSET(l)
-         nout = nd
-         do m = 0, nd - 1
-            do ff = 1, nf
-               tmat(m + 1, ff) = 0.0_dp
-               do f = 0, nf - 1
-                  tmat(m + 1, ff) = tmat(m + 1, ff) + g_trans_cart2sph(co + m*nf + f) * mrot(f + 1, ff)
-               end do
+   ! a(nb, 6, na) to b(nb, nout, na) through t.
+   subroutine transform_d(a, b, nb, nout, na, t)
+      integer,  intent(in)  :: nb, nout, na
+      real(dp), intent(in)  :: a(nb, 6, na), t(6, 6)
+      real(dp), intent(out) :: b(nb, nout, na)
+      integer :: i, j, k
+      if (nb == 1) then
+         do k = 1, na
+            !$omp simd
+            do j = 1, nout
+               b(1, j, k) = t(j, 1)*a(1, 1, k) + t(j, 2)*a(1, 2, k) + t(j, 3)*a(1, 3, k) &
+                          + t(j, 4)*a(1, 4, k) + t(j, 5)*a(1, 5, k) + t(j, 6)*a(1, 6, k)
             end do
          end do
       else
-         nout = nf
-         tmat(1:nf, 1:nf) = mrot(1:nf, 1:nf)
-      end if
-   end subroutine index_matrix
-
-   ! blk viewed as (nb, nin, na) becomes (nb, nout, na) with the middle
-   ! index transformed by tmat(nout, nin).  `work` must hold nb*nout*na.
-   subroutine transform_index(blk, nb, nin, nout, na, tmat, work)
-      real(dp), intent(inout) :: blk(:)
-      integer,  intent(in)    :: nb, nin, nout, na
-      real(dp), intent(in)    :: tmat(6, 6)
-      real(dp), intent(inout) :: work(:)
-      integer :: ia, io, ii, ib
-      real(dp) :: acc
-
-      do ia = 0, na - 1
-         do io = 0, nout - 1
-            do ib = 0, nb - 1
-               acc = 0.0_dp
-               do ii = 0, nin - 1
-                  acc = acc + tmat(io + 1, ii + 1) * blk(ib + nb*(ii + nin*ia) + 1)
+         do k = 1, na
+            do j = 1, nout
+               !$omp simd
+               do i = 1, nb
+                  b(i, j, k) = t(j, 1)*a(i, 1, k) + t(j, 2)*a(i, 2, k) + t(j, 3)*a(i, 3, k) &
+                             + t(j, 4)*a(i, 4, k) + t(j, 5)*a(i, 5, k) + t(j, 6)*a(i, 6, k)
                end do
-               work(ib + nb*(io + nout*ia) + 1) = acc
             end do
          end do
-      end do
-      blk(1:nb*nout*na) = work(1:nb*nout*na)
-   end subroutine transform_index
+      end if
+   end subroutine transform_d
+
+   ! The p components of a(nb, nf, na), in place.  nf = 4 is an L shell,
+   ! whose leading s component stays as it is.
+   subroutine rotate_p(a, nb, nf, na, rot)
+      integer,  intent(in)    :: nb, nf, na
+      real(dp), intent(inout) :: a(nb, nf, na)
+      real(dp), intent(in)    :: rot(3, 3)
+      real(dp) :: x, y, z
+      integer  :: i, k, o
+      o = nf - 3
+      select case (nb)
+      case (3)
+         do k = 1, na
+            do i = 1, 3
+               x = a(i, o+1, k); y = a(i, o+2, k); z = a(i, o+3, k)
+               a(i, o+1, k) = rot(1, 1)*x + rot(1, 2)*y + rot(1, 3)*z
+               a(i, o+2, k) = rot(2, 1)*x + rot(2, 2)*y + rot(2, 3)*z
+               a(i, o+3, k) = rot(3, 1)*x + rot(3, 2)*y + rot(3, 3)*z
+            end do
+         end do
+      case (4)
+         do k = 1, na
+            !$omp simd private(x, y, z)
+            do i = 1, 4
+               x = a(i, o+1, k); y = a(i, o+2, k); z = a(i, o+3, k)
+               a(i, o+1, k) = rot(1, 1)*x + rot(1, 2)*y + rot(1, 3)*z
+               a(i, o+2, k) = rot(2, 1)*x + rot(2, 2)*y + rot(2, 3)*z
+               a(i, o+3, k) = rot(3, 1)*x + rot(3, 2)*y + rot(3, 3)*z
+            end do
+         end do
+      case default
+         do k = 1, na
+            !$omp simd private(x, y, z)
+            do i = 1, nb
+               x = a(i, o+1, k); y = a(i, o+2, k); z = a(i, o+3, k)
+               a(i, o+1, k) = rot(1, 1)*x + rot(1, 2)*y + rot(1, 3)*z
+               a(i, o+2, k) = rot(2, 1)*x + rot(2, 2)*y + rot(2, 3)*z
+               a(i, o+3, k) = rot(3, 1)*x + rot(3, 2)*y + rot(3, 3)*z
+            end do
+         end do
+      end select
+   end subroutine rotate_p
+
+   ! The same for the fastest index, a(nf, na) to b(nf, na).  Four elements
+   ! are stored whatever nf is, so that the store is one SIMD register; for
+   ! a p the fourth is overwritten by the next column, and past the last it
+   ! lands in the slack the caller leaves.
+   subroutine rotate_first(a, b, nf, na, rot)
+      integer,  intent(in)    :: nf, na
+      real(dp), intent(in)    :: a(*), rot(3, 3)
+      real(dp), intent(inout) :: b(*)
+      real(dp) :: t(4, 3)
+      integer  :: i, k, m
+      t = 0.0_dp
+      if (nf == 3) then
+         t(1:3, :) = rot
+         do k = 0, na - 1
+            m = 3*k
+            !$omp simd
+            do i = 1, 4
+               b(m + i) = t(i, 1)*a(m + 1) + t(i, 2)*a(m + 2) + t(i, 3)*a(m + 3)
+            end do
+         end do
+      else
+         t(2:4, :) = rot
+         do k = 0, na - 1
+            m = 4*k
+            !$omp simd
+            do i = 1, 4
+               b(m + i) = t(i, 1)*a(m + 2) + t(i, 2)*a(m + 3) + t(i, 3)*a(m + 4)
+            end do
+            b(m + 1) = a(m + 1)
+         end do
+      end if
+   end subroutine rotate_first
 
 end module cint_rotaxis_2e

@@ -6,7 +6,8 @@ import math
 import random
 
 from .cart import cart_components
-from .recur import build
+from .kinds import kind_blocks
+from .lanes import LanePlan
 
 
 def boys(m, t):
@@ -157,29 +158,79 @@ def reference(ca, cb, cc, cd, geom):
     return total * 2.0 * math.pi ** 2.5 / (p * q * math.sqrt(p + q))
 
 
+def evaluate_plan(pl, geom):
+    """The components of a LanePlan at one primitive per shell and unit
+    weights: exactly the steps lanes.py emits, in the order it emits them."""
+    a, A, b, B, c, C, d, D, _ = geom
+    p, q = a + b, c + d
+    P = [(a * A[i] + b * B[i]) / p for i in range(3)]
+    Q = [(c * C[i] + d * D[i]) / q for i in range(3)]
+    pq = p + q
+    rho = p * q / pq
+    sym = {"": 1.0, "rbra": rho / p, "rket": rho / q}
+    for i in range(3):
+        sym[f'PA{i}'] = P[i] - A[i]
+        sym[f'WP{i}'] = -q / pq * (P[i] - Q[i])
+        sym[f'QC{i}'] = Q[i] - C[i]
+        sym[f'WQ{i}'] = p / pq * (P[i] - Q[i])
+    for n in range(1, 9):
+        sym[f'hbra{n}'], sym[f'hket{n}'], sym[f'hpq{n}'] = 0.5 * n / p, 0.5 * n / q, 0.5 * n / pq
+    t = rho * sum((P[i] - Q[i]) ** 2 for i in range(3))
+    pref = (2.0 * math.pi ** 2.5 / (p * q * math.sqrt(pq))
+            * math.exp(-a * b / p * sum((A[i] - B[i]) ** 2 for i in range(3)))
+            * math.exp(-c * d / q * sum((C[i] - D[i]) ** 2 for i in range(3))))
+    v = {}
+    for k in pl.v.order:
+        terms = pl.v.expr[k]
+        v[k] = sum((-1.0 if co[:1] == "-" else 1.0) * sym[co.lstrip("-")] * v[dep]
+                   for co, dep in terms) if terms else pref * boys(k[2], t)
+
+    def transfer(tr, col, r):
+        val = {("c", n): x for n, x in col.items()}
+        for dst, s1, i, s2 in tr.lines:
+            val[dst] = val[s1] + (r[i] * val[s2] if s2 else 0.0)
+        return {n: val[("c" if tr.trivial else "g", n)] for n in range(1, tr.nout + 1)}
+
+    rows = [(row + n + 1, pl.ecomp[e0 + n]) for row, e0, m in pl.rows(pl.bra, pl.ecomp)
+            for n in range(m)]
+    cols = [(col + n + 1, pl.fcomp[f0 + n]) for col, f0, m in pl.rows(pl.ket, pl.fcomp)
+            for n in range(m)]
+    half = {r: transfer(pl.ket, {c_: v[(e, f, 0)] for c_, f in cols},
+                        [C[i] - D[i] for i in range(3)]) for r, e in rows}
+    out = {}
+    for n in range(1, pl.ket.nout + 1):
+        for m, x in transfer(pl.bra, {r: half[r][n] for r, _ in rows},
+                             [A[i] - B[i] for i in range(3)]).items():
+            out[(m, n)] = x
+    return out
+
+
+def pair_components(ka, kb):
+    """Exponents of a pair's components in output order, a fastest."""
+    ca = [c for l, _, _, _ in kind_blocks(ka) for c in cart_components(l)]
+    cb = [c for l, _, _, _ in kind_blocks(kb) for c in cart_components(l)]
+    return [(x, y) for y in cb for x in ca]
+
+
 def check(classes, seed=7):
     rng = random.Random(seed)
     worst, ncmp = 0.0, 0
     for cls in classes:
-        g, vroots, targets = build(*cls)
-        # vroots as well: the transfers read the contracted vertical results,
-        # so ordering over the targets alone leaves every vertical node
-        # unevaluated and the 'c' lookup above with nothing to find.
-        order = g.order(vroots + [k for _, k in targets])
+        pl = LanePlan(cls)
+        bra, ket = pair_components(*cls[:2]), pair_components(*cls[2:])
         for _ in range(2):
             geom = (rng.uniform(0.3, 3.0), [rng.uniform(-1.5, 1.5) for _ in range(3)],
                     rng.uniform(0.3, 3.0), [rng.uniform(-1.5, 1.5) for _ in range(3)],
                     rng.uniform(0.3, 3.0), [rng.uniform(-1.5, 1.5) for _ in range(3)],
                     rng.uniform(0.3, 3.0), [rng.uniform(-1.5, 1.5) for _ in range(3)],
-                    sum(cls))
-            val = evaluate(g, order, geom)
-            scale = max(abs(val[k]) for _, k in targets)
-            for comps, k in targets:
-                ref = reference(*comps, geom)
-                rel = abs(val[k] - ref) / max(scale, 1e-30)
-                worst = max(worst, rel)
+                    None)
+            val = evaluate_plan(pl, geom)
+            scale = max(abs(x) for x in val.values())
+            for (m, n), x in val.items():
+                ref = reference(*bra[m - 1], *ket[n - 1], geom)
+                worst = max(worst, abs(x - ref) / max(scale, 1e-30))
                 ncmp += 1
-        print(f"  {cls}  worst so far {worst:.2e}  ({ncmp} values)")
+        print(f"  ({cls[0]}{cls[1]}|{cls[2]}{cls[3]})  worst so far {worst:.2e}  ({ncmp} values)")
     return worst
 
 
@@ -251,9 +302,8 @@ def check_grad(classes, seed=17):
 
 # ---- CI entry point ----------------------------------------------------
 
-ENERGY_CLASSES = [(0, 0, 0, 0), (1, 0, 0, 0), (1, 1, 0, 0), (1, 1, 1, 1),
-                  (2, 0, 0, 0), (2, 0, 1, 1), (2, 1, 1, 0), (2, 2, 1, 1),
-                  (2, 2, 2, 0), (2, 2, 2, 2)]
+ENERGY_CLASSES = ["ssss", "psss", "ppss", "pppp", "dsss", "dspp", "dpps", "ddpp",
+                  "ddds", "dddd", "Lsss", "LpLs", "LLLL", "dLps", "dLLs"]
 GRAD_CLASSES = [(0, 0, 0, 0), (1, 0, 0, 0), (1, 1, 0, 0), (1, 1, 1, 1),
                 (2, 0, 1, 0), (2, 1, 1, 1)]
 

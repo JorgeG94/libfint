@@ -2,101 +2,178 @@
 ! sLsL: L=2 comps=16 S=11 g=3 r=20 (terms 27) km=7 cm=7 assembly terms=25
 module rotaxis_sLsL_m
    use cint_const, only: dp
-   use cint_rotaxis_boys, only: boys
+   use cint_rotaxis_lanes, only: int64, VL, BOYS_TMAX, boys_tab, SQRT_PI_2, &
+                                 INV_LN2, LN2_HI, LN2_LO, TWO_52, EXP_C
    implicit none
    private
    public :: rotaxis_sLsL
 contains
-   ! (sL|sL)  L=2: 11 bra accumulators, 20 ket accumulators, 16 components
-   subroutine rotaxis_sLsL(nbra, ncb, bp, kab, nket, nck, kp, kcd, gc, cutoff, res, any)
-      integer,  intent(in)  :: nbra, ncb, nket, nck
-      real(dp), intent(in)  :: bp(5, nbra), kab(2*ncb, nbra)
-      real(dp), intent(in)  :: kp(7, nket), kcd(2*nck, nket), gc(3), cutoff
-      real(dp), intent(out) :: res(16, ncb*nck)
+   ! (sL|sL)  L=2: 11 bra accumulators, 20 contracted products, 16 components
+   subroutine rotaxis_sLsL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, gc, cutoff, &
+                      res, any)
+      integer,  intent(in)  :: nbra, ncb, nkb, nck, nket
+      real(dp), intent(in)  :: bp(nbra, 5), kab(nbra, 2, ncb)
+      real(dp), intent(in)  :: kp(VL, nkb, 6), emin(nkb), kcd(VL, nkb, 2, nck)
+      real(dp), intent(in)  :: gc(3), cutoff
+      real(dp), intent(out) :: res(16, ncb, nck)
       logical,  intent(out) :: any
-      real(dp) :: s(11, ncb), r(20, ncb, nck), t(20)
-      real(dp) :: f(0:2), b(0:2)
-      real(dp) :: p, ip, za, zb, eab, q, iq, yc, yd, ax, az, ecd
-      real(dp) :: zq, alpha, tt, w, m2a, Rs, Rc, cy
-      real(dp) :: g(3), km(7), cm(7), zq2
-      integer :: kq, bq, cc, ck, n
+      real(dp) :: gk(3, ncb, nbra), s(VL, 11, ncb), v(VL, 20, ncb, nck)
+      real(dp) :: kt(VL, 7, nck), u(VL, 3), vs(20), cw(24), cm(7)
+      real(dp) :: tt(VL), ft(VL), w(VL), m2a(VL), zq(VL), r2(VL), bz(VL, 6)
+      real(dp) :: p, ip, za, zb, x, x2, Rs, Rc, cy
+      real(dp) :: e, r, t2, ak, f0, f1, f2, wa1, wa2
+      real(dp) :: zq2
+      real(dp) :: iq, yc, yd, ax
+      integer  :: kb, bq, cc, ck, i, n
+      integer(int64) :: kbits
+      logical  :: hit
 
       Rs = gc(1); Rc = gc(2); cy = gc(3)
       any = .false.
-      r = 0.0_dp
-      do kq = 1, nket
-         q = kp(1,kq); iq = kp(2,kq); yc = kp(3,kq); yd = kp(4,kq)
-         ax = kp(5,kq); az = kp(6,kq); ecd = kp(7,kq)
+      do bq = 1, nbra
+         p = bp(bq,1); ip = bp(bq,2); za = bp(bq,3); zb = bp(bq,4)
+         do cc = 1, ncb
+            gk(1,cc,bq) = kab(bq,1,cc)
+            gk(2,cc,bq) = kab(bq,2,cc)*ip
+            gk(3,cc,bq) = kab(bq,2,cc)*zb
+         end do
+      end do
+      v = 0.0_dp
+      do kb = 1, nkb
+         hit = .false.
          s = 0.0_dp
+         !$omp simd
+         do i = 1, VL
+            r2(i) = kp(i,kb,5)*kp(i,kb,5) + cy*cy
+         end do
          do bq = 1, nbra
-            eab = bp(5,bq)
-            if (eab + ecd > cutoff) cycle
-            any = .true.
-            p = bp(1,bq); ip = bp(2,bq); za = bp(3,bq); zb = bp(4,bq)
-            zq = za - az
-            alpha = p*q/(p + q)
-            tt = alpha*(ax*ax + cy*cy + zq*zq)
-            call boys(f, tt, 2)
-            w = 1.0_dp/sqrt(p + q)
-            m2a = -2.0_dp*alpha
-            do n = 0, 2
-               b(n) = w*f(n)
-               w = w*m2a
+            if (bp(bq,5) + emin(kb) > cutoff) cycle
+            hit = .true.
+            p = bp(bq,1); za = bp(bq,3)
+            !$omp simd private(x)
+            do i = 1, VL
+               x = 1.0_dp/(p + kp(i,kb,1))
+               zq(i) = za - kp(i,kb,6)
+               m2a(i) = p*kp(i,kb,1)*x
+               tt(i) = m2a(i)*(r2(i) + zq(i)*zq(i))
+               m2a(i) = -2.0_dp*m2a(i)
+               w(i) = sqrt(x)
             end do
-            zq2 = zq*zq
-            g(1) = 1.0_dp
-            g(2) = ip
-            g(3) = zb
+            ! F_2 from the table, one lane at a time; the rest downward.  A
+            ! block beyond the table altogether is common, and is all SIMD.
+            if (minval(tt) >= BOYS_TMAX) then
+               !$omp simd private(x)
+               do i = 1, VL
+                  x = 0.5_dp/tt(i)
+                  ft(i) = 3.0_dp*SQRT_PI_2*sqrt(2.0_dp*x)*x*x
+               end do
+            else
+               do i = 1, VL
+                  if (tt(i) < BOYS_TMAX) then
+                     n = int(4.0_dp*tt(i))
+                     x = 8.0_dp*tt(i) - real(2*n + 1, dp)
+                     x2 = x*x
+                     ft(i) = boys_tab(0,n,2) + x*boys_tab(1,n,2) + x2*(boys_tab(2,n,2) + x*boys_tab(3,n,2)) &
+                           + (x2*x2)*(boys_tab(4,n,2) + x*boys_tab(5,n,2) + x2*(boys_tab(6,n,2) + x*boys_tab(7,n,2)))
+                  else
+                     x = 0.5_dp/tt(i)
+                     ft(i) = 3.0_dp*SQRT_PI_2*sqrt(2.0_dp*x)*x*x
+                  end if
+               end do
+            end if
+            !$omp simd private(f0, f1, f2, wa1, wa2, e, r, t2, ak, kbits, zq2)
+            do i = 1, VL
+               f2 = ft(i)
+               ! exp(-T): 2**(-k) exp(r), |r| <= ln(2)/2.  Adding 2**52 rounds,
+               ! and leaves k in the low bits; see cint_rotaxis_lanes.
+               r = min(tt(i), 700.0_dp)
+               kbits = transfer(TWO_52 + r*INV_LN2, 1_int64)
+               ak = transfer(kbits, 1.0_dp) - TWO_52
+               r = (ak*LN2_HI - r) + ak*LN2_LO
+               t2 = r*r
+               e = ((1.0_dp + r*EXP_C(1)) + t2*(EXP_C(2) + r*EXP_C(3))) &
+                 + (t2*t2)*((EXP_C(4) + r*EXP_C(5)) + t2*(EXP_C(6) + r*EXP_C(7)) &
+                 + (t2*t2)*((EXP_C(8) + r*EXP_C(9)) + t2*(EXP_C(10) + r*EXP_C(11))))
+               e = e*transfer(ishft(1023_int64 - kbits, 52), 1.0_dp)
+               t2 = 2.0_dp*tt(i)
+               f1 = (t2*f2 + e)*(1.0_dp/3.0_dp)
+               f0 = (t2*f1 + e)
+               wa1 = w(i)*m2a(i)
+               wa2 = wa1*m2a(i)
+               zq2 = zq(i)*zq(i)
+               bz(i,1) = w(i)*f0
+               bz(i,2) = wa1*f1
+               bz(i,3) = wa1*f1*zq(i)
+               bz(i,4) = wa2*f2
+               bz(i,5) = wa2*f2*zq(i)
+               bz(i,6) = wa2*f2*zq2
+            end do
             do cc = 1, ncb
-               s(1,cc) = s(1,cc) + kab(1+2*(cc-1),bq)*b(0)
-               s(2,cc) = s(2,cc) + kab(2+2*(cc-1),bq)*g(2)*b(1)
-               s(3,cc) = s(3,cc) + kab(2+2*(cc-1),bq)*g(3)*b(0)
-               s(4,cc) = s(4,cc) + kab(2+2*(cc-1),bq)*g(2)*b(1)*zq
-               s(5,cc) = s(5,cc) + kab(1+2*(cc-1),bq)*b(1)
-               s(6,cc) = s(6,cc) + kab(2+2*(cc-1),bq)*g(2)*b(2)
-               s(7,cc) = s(7,cc) + kab(2+2*(cc-1),bq)*g(3)*b(1)
-               s(8,cc) = s(8,cc) + kab(2+2*(cc-1),bq)*g(2)*b(2)*zq
-               s(9,cc) = s(9,cc) + kab(1+2*(cc-1),bq)*b(1)*zq
-               s(10,cc) = s(10,cc) + kab(2+2*(cc-1),bq)*g(3)*b(1)*zq
-               s(11,cc) = s(11,cc) + kab(2+2*(cc-1),bq)*g(2)*b(2)*zq2
+               !$omp simd
+               do i = 1, VL
+                  s(i,1,cc) = s(i,1,cc) + gk(1,cc,bq)*bz(i,1)
+                  s(i,2,cc) = s(i,2,cc) + gk(2,cc,bq)*bz(i,2)
+                  s(i,3,cc) = s(i,3,cc) + gk(3,cc,bq)*bz(i,1)
+                  s(i,4,cc) = s(i,4,cc) + gk(2,cc,bq)*bz(i,3)
+                  s(i,5,cc) = s(i,5,cc) + gk(1,cc,bq)*bz(i,2)
+                  s(i,6,cc) = s(i,6,cc) + gk(2,cc,bq)*bz(i,4)
+                  s(i,7,cc) = s(i,7,cc) + gk(3,cc,bq)*bz(i,2)
+                  s(i,8,cc) = s(i,8,cc) + gk(2,cc,bq)*bz(i,5)
+                  s(i,9,cc) = s(i,9,cc) + gk(1,cc,bq)*bz(i,3)
+                  s(i,10,cc) = s(i,10,cc) + gk(3,cc,bq)*bz(i,3)
+                  s(i,11,cc) = s(i,11,cc) + gk(2,cc,bq)*bz(i,6)
+               end do
             end do
          end do
-         if (.not. any) cycle
-         km(1) = 1.0_dp
-         km(2) = ax
-         km(3) = yc
-         km(4) = iq*ax
-         km(5) = yc*ax
-         km(6) = iq*ax*ax
-         km(7) = iq
+         if (.not. hit) cycle
+         any = .true.
+         do ck = 1, nck
+            !$omp simd private(iq, yc, yd, ax)
+            do i = 1, VL
+               iq = kp(i,kb,2); yc = kp(i,kb,3); yd = kp(i,kb,4); ax = kp(i,kb,5)
+               kt(i,1,ck) = kcd(i,kb,2,ck)*iq
+               kt(i,2,ck) = kcd(i,kb,2,ck)*iq*ax
+               kt(i,3,ck) = kcd(i,kb,1,ck)
+               kt(i,4,ck) = kcd(i,kb,2,ck)*yc
+               kt(i,5,ck) = kcd(i,kb,1,ck)*ax
+               kt(i,6,ck) = kcd(i,kb,2,ck)*yc*ax
+               kt(i,7,ck) = kcd(i,kb,2,ck)*iq*ax*ax
+            end do
+         end do
          do cc = 1, ncb
-            t(1) = s(1,cc)
-            t(2) = km(2)*s(2,cc)
-            t(3) = s(2,cc)
-            t(4) = (s(3,cc) + s(4,cc))
-            t(5) = km(4)*s(5,cc)
-            t(6) = km(3)*s(1,cc)
-            t(7) = km(6)*s(6,cc) + km(7)*s(2,cc)
-            t(8) = km(5)*s(2,cc)
-            t(9) = km(4)*s(6,cc)
-            t(10) = km(3)*s(2,cc)
-            t(11) = km(4)*(s(7,cc) + s(8,cc))
-            t(12) = km(3)*(s(3,cc) + s(4,cc))
-            t(13) = km(7)*s(5,cc)
-            t(14) = km(7)*s(2,cc)
-            t(15) = km(7)*s(6,cc)
-            t(16) = km(7)*(s(7,cc) + s(8,cc))
-            t(17) = km(7)*s(9,cc)
-            t(18) = km(4)*s(8,cc)
-            t(19) = km(7)*s(8,cc)
-            t(20) = km(7)*(s(2,cc) + s(10,cc) + s(11,cc))
+            !$omp simd
+            do i = 1, VL
+               u(i,1) = s(i,3,cc) + s(i,4,cc)
+               u(i,2) = s(i,7,cc) + s(i,8,cc)
+               u(i,3) = s(i,2,cc) + s(i,10,cc) + s(i,11,cc)
+            end do
             do ck = 1, nck
-               r(1:4,cc,ck) = r(1:4,cc,ck) + kcd(1+2*(ck-1),kq)*t(1:4)
-               r(5:20,cc,ck) = r(5:20,cc,ck) + kcd(2+2*(ck-1),kq)*t(5:20)
+               !$omp simd
+               do i = 1, VL
+                  v(i,1,cc,ck) = v(i,1,cc,ck) + kt(i,1,ck)*s(i,2,cc)
+                  v(i,2,cc,ck) = v(i,2,cc,ck) + kt(i,1,ck)*s(i,5,cc)
+                  v(i,3,cc,ck) = v(i,3,cc,ck) + kt(i,1,ck)*s(i,6,cc)
+                  v(i,4,cc,ck) = v(i,4,cc,ck) + kt(i,1,ck)*u(i,2)
+                  v(i,5,cc,ck) = v(i,5,cc,ck) + kt(i,1,ck)*s(i,9,cc)
+                  v(i,6,cc,ck) = v(i,6,cc,ck) + kt(i,1,ck)*s(i,8,cc)
+                  v(i,7,cc,ck) = v(i,7,cc,ck) + kt(i,1,ck)*u(i,3)
+                  v(i,8,cc,ck) = v(i,8,cc,ck) + kt(i,2,ck)*s(i,5,cc)
+                  v(i,9,cc,ck) = v(i,9,cc,ck) + kt(i,2,ck)*s(i,6,cc)
+                  v(i,10,cc,ck) = v(i,10,cc,ck) + kt(i,2,ck)*u(i,2)
+                  v(i,11,cc,ck) = v(i,11,cc,ck) + kt(i,2,ck)*s(i,8,cc)
+                  v(i,12,cc,ck) = v(i,12,cc,ck) + kt(i,3,ck)*s(i,1,cc)
+                  v(i,13,cc,ck) = v(i,13,cc,ck) + kt(i,3,ck)*s(i,2,cc)
+                  v(i,14,cc,ck) = v(i,14,cc,ck) + kt(i,3,ck)*u(i,1)
+                  v(i,15,cc,ck) = v(i,15,cc,ck) + kt(i,4,ck)*s(i,1,cc)
+                  v(i,16,cc,ck) = v(i,16,cc,ck) + kt(i,4,ck)*s(i,2,cc)
+                  v(i,17,cc,ck) = v(i,17,cc,ck) + kt(i,4,ck)*u(i,1)
+                  v(i,18,cc,ck) = v(i,18,cc,ck) + kt(i,5,ck)*s(i,2,cc)
+                  v(i,19,cc,ck) = v(i,19,cc,ck) + kt(i,6,ck)*s(i,2,cc)
+                  v(i,20,cc,ck) = v(i,20,cc,ck) + kt(i,7,ck)*s(i,6,cc)
+               end do
             end do
          end do
       end do
-      res = 0.0_dp
       if (.not. any) return
       cm(1) = 1.0_dp
       cm(2) = cy
@@ -107,22 +184,55 @@ contains
       cm(7) = Rc*cy
       do ck = 1, nck
          do cc = 1, ncb
-            res(1,cc+ncb*(ck-1)) = r(1,cc,ck)
-            res(2,cc+ncb*(ck-1)) = -r(2,cc,ck)
-            res(3,cc+ncb*(ck-1)) = -cm(2)*r(3,cc,ck)
-            res(4,cc+ncb*(ck-1)) = r(4,cc,ck)
-            res(5,cc+ncb*(ck-1)) = r(5,cc,ck) - cm(3)*r(6,cc,ck)
-            res(6,cc+ncb*(ck-1)) = -r(7,cc,ck) + cm(3)*r(8,cc,ck)
-            res(7,cc+ncb*(ck-1)) = -cm(2)*r(9,cc,ck) + cm(4)*r(10,cc,ck)
-            res(8,cc+ncb*(ck-1)) = r(11,cc,ck) - cm(3)*r(12,cc,ck)
-            res(9,cc+ncb*(ck-1)) = cm(2)*r(13,cc,ck)
-            res(10,cc+ncb*(ck-1)) = -cm(2)*r(9,cc,ck)
-            res(11,cc+ncb*(ck-1)) = -r(14,cc,ck) - cm(5)*r(15,cc,ck)
-            res(12,cc+ncb*(ck-1)) = cm(2)*r(16,cc,ck)
-            res(13,cc+ncb*(ck-1)) = -r(17,cc,ck) - cm(6)*r(6,cc,ck)
-            res(14,cc+ncb*(ck-1)) = r(18,cc,ck) + cm(6)*r(8,cc,ck)
-            res(15,cc+ncb*(ck-1)) = cm(2)*r(19,cc,ck) + cm(7)*r(10,cc,ck)
-            res(16,cc+ncb*(ck-1)) = -r(20,cc,ck) - cm(6)*r(12,cc,ck)
+            ! the lanes beyond nket carry zero weight, so a single ket
+            ! primitive needs no sum
+            if (nket == 1) then
+               vs(1:20) = v(1,1:20,cc,ck)
+            else
+               do n = 1, 20
+                  vs(n) = (v(1,n,cc,ck) + v(2,n,cc,ck)) + (v(3,n,cc,ck) + v(4,n,cc,ck))
+               end do
+            end if
+            cw(1) = vs(12)
+            cw(2) = vs(18)
+            cw(3) = cm(2)*vs(13)
+            cw(4) = vs(14)
+            cw(5) = vs(8)
+            cw(6) = cm(3)*vs(15)
+            cw(7) = vs(1) + vs(20)
+            cw(8) = cm(3)*vs(19)
+            cw(9) = cm(2)*vs(9)
+            cw(10) = cm(4)*vs(16)
+            cw(11) = vs(10)
+            cw(12) = cm(3)*vs(17)
+            cw(13) = cm(2)*vs(2)
+            cw(14) = vs(1)
+            cw(15) = cm(5)*vs(3)
+            cw(16) = cm(2)*vs(4)
+            cw(17) = vs(5)
+            cw(18) = cm(6)*vs(15)
+            cw(19) = vs(11)
+            cw(20) = cm(6)*vs(19)
+            cw(21) = cm(2)*vs(6)
+            cw(22) = cm(7)*vs(16)
+            cw(23) = vs(7)
+            cw(24) = cm(6)*vs(17)
+            res(1,cc,ck) = cw(1)
+            res(2,cc,ck) = -cw(2)
+            res(3,cc,ck) = -cw(3)
+            res(4,cc,ck) = cw(4)
+            res(5,cc,ck) = cw(5) - cw(6)
+            res(6,cc,ck) = -cw(7) + cw(8)
+            res(7,cc,ck) = -cw(9) + cw(10)
+            res(8,cc,ck) = cw(11) - cw(12)
+            res(9,cc,ck) = cw(13)
+            res(10,cc,ck) = -cw(9)
+            res(11,cc,ck) = -cw(14) - cw(15)
+            res(12,cc,ck) = cw(16)
+            res(13,cc,ck) = -cw(17) - cw(18)
+            res(14,cc,ck) = cw(19) + cw(20)
+            res(15,cc,ck) = cw(21) + cw(22)
+            res(16,cc,ck) = -cw(23) - cw(24)
          end do
       end do
    end subroutine rotaxis_sLsL

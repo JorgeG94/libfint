@@ -2,6 +2,7 @@
 # The rotated-axis kernel sources, one per class, plus the shared Boys
 # wrapper; included from src/CMakeLists.txt.
 set(cintRotaxisSrc
+  rotaxis/cint_rotaxis_lanes.f90
   rotaxis/cint_rotaxis_boys.f90
   rotaxis/rotaxis_ssss.f90
   rotaxis/rotaxis_sssp.f90

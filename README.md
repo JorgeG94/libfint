@@ -54,17 +54,21 @@ Performance is 1.03x to 1.18x libcint's, measured per entry point on an idle
 machine. `doc/PERFORMANCE.md` has the table, the method, and a long list of
 things that were tried and did not work, which is the more useful half.
 
-## A second route for the low angular momenta
+## Two more routes for s, p, L and d shells
 
-`int2e_rotaxis_cart` and `int2e_rotaxis_sph` (module `cint_rotaxis_2e`) compute
-the same four-centre Coulomb integrals as `int2e_cart`/`int2e_sph`, through the
-same shell-quartet interface, by rotated-axis McMurchie--Davidson instead of
-Rys quadrature -- the GAMESS-lineage sp/d kernels, here generated from a
-symbolic derivation (`scripts/rotaxis_mmd/`, `doc/ROT_AXIS_MMD.md`) for every
-s, p and L-shell class (21 of them), an L shell being one four-component
-slot.  d and above stay on Rys, which is faster there.  It is a different
-algorithm and so cannot be bit-identical to anything; `rotaxis_check` holds it
-to the Rys path at 1e-12 scaled and measures 5e-14.
+`int2e_rotaxis_cart/sph` (module `cint_rotaxis_2e`) and `int2e_hgp_cart/sph`
+(module `cint_hgp_2e`) compute the same four-centre Coulomb integrals as
+`int2e_cart`/`int2e_sph`, through the same shell-quartet interface, without
+Rys quadrature. The first is rotated-axis McMurchie--Davidson, for s, p and L
+shells; the second Obara--Saika with the Head-Gordon--Pople split, for d as
+well. An L shell is one four-component slot. In a Fock build they are
+about three times faster than the Rys path (`doc/HGP.md` §10); use the first
+where it applies and the second for anything else up to d.
+
+Both are generated (`scripts/rotaxis_mmd/`, `scripts/hgp/`;
+`doc/ROT_AXIS_MMD.md`, `doc/HGP.md`). They are different algorithms and so
+cannot be bit-identical to anything: `rotaxis_check` and `hgp_check` hold them
+to the Rys path at 1e-12 scaled, and measure 5e-14.
 
 ## Building
 
