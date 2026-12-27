@@ -94,25 +94,25 @@ contains
       end do
 
       do k = 0, lk - 1
-         call raise(s(0,k+1,0,0), s(0,k,0,0), pk)
-         if (k > 0) call add(s(0,k+1,0,0), s(0,k-1,0,0), k*b)
+         call raise(s(:,k+1,0,0), s(:,k,0,0), pk)
+         if (k > 0) call add(s(:,k+1,0,0), s(:,k-1,0,0), k*b)
       end do
 
       do l = 0, ll - 1
          do k = 0, lk
-            call raise(s(0,k,l+1,0), s(0,k,l,0), pl)
-            if (k > 0) call add(s(0,k,l+1,0), s(0,k-1,l,0), k*b)
-            if (l > 0) call add(s(0,k,l+1,0), s(0,k,l-1,0), l*b)
+            call raise(s(:,k,l+1,0), s(:,k,l,0), pl)
+            if (k > 0) call add(s(:,k,l+1,0), s(:,k-1,l,0), k*b)
+            if (l > 0) call add(s(:,k,l+1,0), s(:,k,l-1,0), l*b)
          end do
       end do
 
       do j = 0, lj - 1
          do l = 0, ll
             do k = 0, lk
-               call raise(s(0,k,l,j+1), s(0,k,l,j), pj)
-               if (k > 0) call add(s(0,k,l,j+1), s(0,k-1,l,j), k*b)
-               if (l > 0) call add(s(0,k,l,j+1), s(0,k,l-1,j), l*b)
-               if (j > 0) call add(s(0,k,l,j+1), s(0,k,l,j-1), j*b)
+               call raise(s(:,k,l,j+1), s(:,k,l,j), pj)
+               if (k > 0) call add(s(:,k,l,j+1), s(:,k-1,l,j), k*b)
+               if (l > 0) call add(s(:,k,l,j+1), s(:,k,l-1,j), l*b)
+               if (j > 0) call add(s(:,k,l,j+1), s(:,k,l,j-1), j*b)
             end do
          end do
       end do
