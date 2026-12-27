@@ -89,11 +89,10 @@ contains
    !> The screen that makes an ECP affordable on a real molecule: a potential
    !> is short ranged, and most shell pairs are nowhere near it.
    !>
-   !> Only the last primitive of each shell is tested, which is exact rather
-   !> than approximate given libcint's convention that primitives are sorted
-   !> with the smallest exponent last -- the most diffuse one, and so the one
-   !> that reaches furthest. Testing any other would be the conservative test
-   !> done wrong.
+   !> Each shell counts with its smallest exponent.  The estimate is the largest
+   !> value of the product of the three Gaussians.  A projector turns the two
+   !> sides independently, so there only the distances to the ECP centre count,
+   !> not where the two basis centres are relative to each other.
    pure function ecp_check_3c_overlap(shls, atm, bas, env, rc, ecpshls, ecpbas) result(keep)
       integer, intent(in) :: shls(0:1)
       integer, intent(in) :: atm(0:), bas(0:)
@@ -103,35 +102,37 @@ contains
       integer, intent(in) :: ecpbas(0:)
       logical :: keep
 
-      integer :: ish, jsh, iprim, jprim, csh, kprim, pk
-      real(dp) :: ai, aj, ri(3), rj(3)
-      real(dp) :: rrab, rrca, rrcb, aiaj, aij, ajak, aiak, aijk, eijk
+      integer :: ish, jsh, iprim, jprim, csh, kprim, pi, pj, pk
+      real(dp) :: ai, aj, ak, ri(3), rj(3)
+      real(dp) :: rrab, rrca, rrcb, eijk
 
       ish = shls(0)
       jsh = shls(1)
       iprim = bas(NPRIM_OF + ish*BAS_SLOTS)
       jprim = bas(NPRIM_OF + jsh*BAS_SLOTS)
-      ai = env(bas(PTR_EXP + ish*BAS_SLOTS) + iprim - 1)
-      aj = env(bas(PTR_EXP + jsh*BAS_SLOTS) + jprim - 1)
+      pi = bas(PTR_EXP + ish*BAS_SLOTS)
+      pj = bas(PTR_EXP + jsh*BAS_SLOTS)
+      ai = minval(env(pi:pi + iprim - 1))
+      aj = minval(env(pj:pj + jprim - 1))
       ri = env(atm(PTR_COORD + bas(ATOM_OF + ish*BAS_SLOTS)*ATM_SLOTS): &
                atm(PTR_COORD + bas(ATOM_OF + ish*BAS_SLOTS)*ATM_SLOTS) + 2)
       rj = env(atm(PTR_COORD + bas(ATOM_OF + jsh*BAS_SLOTS)*ATM_SLOTS): &
                atm(PTR_COORD + bas(ATOM_OF + jsh*BAS_SLOTS)*ATM_SLOTS) + 2)
 
-      rrab = distance_square(ri, rj)
       rrca = distance_square(rc, ri)
       rrcb = distance_square(rc, rj)
-      aiaj = ai*aj*rrab
-      aij = ai + aj
 
       keep = .false.
       do csh = ecpshls(0), ecpshls(1) - 1
          kprim = ecpbas(csh*BAS_SLOTS + NPRIM_OF)
          pk = ecpbas(csh*BAS_SLOTS + PTR_EXP)
-         aijk = aij + env(pk + kprim - 1)
-         aiak = ai*env(pk + kprim - 1)*rrca
-         ajak = aj*env(pk + kprim - 1)*rrcb
-         eijk = (aiaj + aiak + ajak)/aijk
+         ak = minval(env(pk:pk + kprim - 1))
+         if (ecpbas(csh*BAS_SLOTS + ANG_OF) == -1) then
+            rrab = distance_square(ri, rj)
+         else
+            rrab = (sqrt(rrca) - sqrt(rrcb))**2
+         end if
+         eijk = (ai*aj*rrab + ai*ak*rrca + aj*ak*rrcb)/(ai + aj + ak)
          if (eijk < ECP_EXPCUTOFF) then
             keep = .true.
             return
