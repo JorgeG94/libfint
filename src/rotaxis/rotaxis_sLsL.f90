@@ -9,12 +9,12 @@ module rotaxis_sLsL_m
    public :: rotaxis_sLsL
 contains
    ! (sL|sL)  L=2: 11 bra accumulators, 20 contracted products, 16 components
-   subroutine rotaxis_sLsL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, gc, cutoff, &
+   subroutine rotaxis_sLsL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, gc, cutoff, ow, &
                       res, any)
       integer,  intent(in)  :: nbra, ncb, nkb, nck, nket
       real(dp), intent(in)  :: bp(nbra, 5), kab(nbra, 2, ncb)
       real(dp), intent(in)  :: kp(VL, nkb, 6), emin(nkb), kcd(VL, nkb, 2, nck)
-      real(dp), intent(in)  :: gc(3), cutoff
+      real(dp), intent(in)  :: gc(3), cutoff, ow
       real(dp), intent(out) :: res(16, ncb, nck)
       logical,  intent(out) :: any
       real(dp) :: gk(3, ncb, nbra), s(VL, 11, ncb), v(VL, 20, ncb, nck)
@@ -52,7 +52,7 @@ contains
             p = bp(bq,1); za = bp(bq,3)
             !$omp simd private(x)
             do i = 1, VL
-               x = 1.0_dp/(p + kp(i,kb,1))
+               x = 1.0_dp/(p + kp(i,kb,1) + p*kp(i,kb,1)*ow)
                zq(i) = za - kp(i,kb,6)
                m2a(i) = p*kp(i,kb,1)*x
                tt(i) = m2a(i)*(r2(i) + zq(i)*zq(i))

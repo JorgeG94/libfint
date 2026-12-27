@@ -34,10 +34,15 @@
 ! algorithm.  rotaxis_check holds it to the Rys path at a tolerance that is
 ! documented there.
 !
+! The attenuated operator erf(omega r)/r goes through the same kernels; the
+! short-range one, omega < 0, is handed to Rys.
+!
 module cint_rotaxis_2e
    use cint_const, only: dp
    use cint_bas, only: ANG_OF, BAS_SLOTS, cint_bas_is_sp
    use cint_tab_cart2sph, only: g_trans_cart2sph
+   use cint_envs, only: PTR_RANGE_OMEGA
+   use cint_2e, only: int2e_cart, int2e_sph
    use cint_workspace, only: cint_ws
    use cint_rotaxis_lanes, only: VL
    use cint_pair_lanes, only: shell_t, load_shells, zero_block, prim_pairs, pair_weights, NF_KIND
@@ -75,6 +80,10 @@ contains
       real(dp), intent(in)    :: env(0:)
       type(cint_ws), intent(inout) :: ws
       logical :: has_value
+      if (env(PTR_RANGE_OMEGA) < 0.0_dp) then
+         has_value = int2e_cart(out, dims, shls, atm, natm, bas, nbas, env, ws)
+         return
+      end if
       has_value = rotaxis_drv(out, dims, shls, atm, bas, env, .false.)
    end function int2e_rotaxis_cart
 
@@ -85,6 +94,10 @@ contains
       real(dp), intent(in)    :: env(0:)
       type(cint_ws), intent(inout) :: ws
       logical :: has_value
+      if (env(PTR_RANGE_OMEGA) < 0.0_dp) then
+         has_value = int2e_sph(out, dims, shls, atm, natm, bas, nbas, env, ws)
+         return
+      end if
       has_value = rotaxis_drv(out, dims, shls, atm, bas, env, .true.)
    end function int2e_rotaxis_sph
 
@@ -103,22 +116,26 @@ contains
       logical :: has_value
 
       type(shell_t) :: sh(0:3)
-      real(dp) :: cutoff
+      real(dp) :: cutoff, ow
 
       call load_shells(shls, atm, bas, env, ROTAXIS_LMAX, sh, cutoff)
-      call one_block(out, dims, sh, env, cutoff, sph, has_value)
+      ! 1/omega**2 for erf(omega r)/r, which is all the kernels need to know:
+      ! 1/(p+q) becomes 1/(p + q + pq/omega**2) wherever it stands
+      ow = 0.0_dp
+      if (env(PTR_RANGE_OMEGA) > 0.0_dp) ow = 1.0_dp/env(PTR_RANGE_OMEGA)**2
+      call one_block(out, dims, sh, env, cutoff, ow, sph, has_value)
       ! the scatter writes every element of the block; only a screened-out
       ! quartet needs zeroing
       if (.not. has_value) call zero_block(out, dims, sh, sph)
    end function rotaxis_drv
 
    ! The quartet, computed in canonical order and scattered into `out`.
-   subroutine one_block(out, dims, sh, env, cutoff, sph, has_value)
+   subroutine one_block(out, dims, sh, env, cutoff, ow, sph, has_value)
       real(dp), intent(inout) :: out(0:*)
       integer,  intent(in)    :: dims(0:3)
       type(shell_t), intent(in) :: sh(0:3)
       real(dp), intent(in)    :: env(0:*)
-      real(dp), intent(in)    :: cutoff
+      real(dp), intent(in)    :: cutoff, ow
       logical,  intent(in)    :: sph
       logical,  intent(out)   :: has_value
       integer :: a, b, c, d, t, npb, npk
@@ -142,7 +159,7 @@ contains
          t = b; b = d; d = t
          t = npb; npb = npk; npk = t
       end if
-      call quartet(out, dims, [a, b, c, d], sh(a), sh(b), sh(c), sh(d), env, cutoff, sph, &
+      call quartet(out, dims, [a, b, c, d], sh(a), sh(b), sh(c), sh(d), env, cutoff, ow, sph, &
                    sh(a)%ntype*sh(b)%ntype, sh(a)%nctr*sh(b)%nctr, npb, &
                    sh(c)%ntype*sh(d)%ntype, sh(c)%nctr*sh(d)%nctr, npk, has_value)
    end subroutine one_block
@@ -150,13 +167,13 @@ contains
    ! Split off so that the automatic arrays take their sizes from the
    ! canonical quartet (ab|cd): nt type pairs, nc contraction pairs and np
    ! primitive pairs, for the bra (b) and the ket (k).
-   subroutine quartet(out, dims, perm, a, b, c, d, env, cutoff, sph, &
+   subroutine quartet(out, dims, perm, a, b, c, d, env, cutoff, ow, sph, &
                       ntb, ncb, npb, ntk, nck, npk, has_value)
       real(dp), intent(inout) :: out(0:*)
       integer,  intent(in)    :: dims(0:3), perm(0:3)
       type(shell_t), intent(in) :: a, b, c, d
       real(dp), intent(in)    :: env(0:*)
-      real(dp), intent(in)    :: cutoff
+      real(dp), intent(in)    :: cutoff, ow
       logical,  intent(in)    :: sph
       integer,  intent(in)    :: ntb, ncb, npb, ntk, nck, npk
       logical,  intent(out)   :: has_value
@@ -186,7 +203,7 @@ contains
       ! the local-frame block, (a,b,c,d) with a fastest, then the
       ! contraction columns (cA, cB, cC, cD) with cA fastest
       call rotaxis_kernel(code, nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                          gc, cutoff, blk, has_value)
+                          gc, cutoff, ow, blk, has_value)
       if (.not. has_value) return
 
       ! Each index back to the lab frame, composed with the spherical

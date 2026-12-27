@@ -22,6 +22,9 @@
 ! side by side, and the transfers and the spherical transform run over
 ! whichever pair they do not touch, so all of it is SIMD.
 !
+! The attenuated operator erf(omega r)/r goes through the same kernels; the
+! short-range one, omega < 0, is handed to Rys.
+!
 ! Same shell-quartet interface as int2e_cart, L shells included.  It is a
 ! different algorithm from Rys and so cannot be bit-identical; hgp_check
 ! holds it to the Rys path at a documented tolerance.
@@ -29,6 +32,8 @@
 module cint_hgp_2e
    use cint_const, only: dp
    use cint_bas, only: ANG_OF, BAS_SLOTS, cint_bas_is_sp
+   use cint_envs, only: PTR_RANGE_OMEGA
+   use cint_2e, only: int2e_cart, int2e_sph
    use cint_workspace, only: cint_ws
    use cint_rotaxis_lanes, only: VL
    use cint_pair_lanes, only: shell_t, load_shells, zero_block, prim_pairs, pair_weights, &
@@ -62,6 +67,10 @@ contains
       real(dp), intent(in)    :: env(0:)
       type(cint_ws), intent(inout) :: ws
       logical :: has_value
+      if (env(PTR_RANGE_OMEGA) < 0.0_dp) then
+         has_value = int2e_cart(out, dims, shls, atm, natm, bas, nbas, env, ws)
+         return
+      end if
       has_value = hgp_drv(out, dims, shls, atm, bas, env, .false.)
    end function int2e_hgp_cart
 
@@ -72,6 +81,10 @@ contains
       real(dp), intent(in)    :: env(0:)
       type(cint_ws), intent(inout) :: ws
       logical :: has_value
+      if (env(PTR_RANGE_OMEGA) < 0.0_dp) then
+         has_value = int2e_sph(out, dims, shls, atm, natm, bas, nbas, env, ws)
+         return
+      end if
       has_value = hgp_drv(out, dims, shls, atm, bas, env, .true.)
    end function int2e_hgp_sph
 
@@ -90,10 +103,14 @@ contains
       logical :: has_value
 
       type(shell_t) :: sh(0:3)
-      real(dp) :: cutoff
+      real(dp) :: cutoff, ow
       integer  :: a, b, c, d, t, npb, npk
 
       call load_shells(shls, atm, bas, env, HGP_LMAX, sh, cutoff)
+      ! 1/omega**2 for erf(omega r)/r, which is all the kernels need to know:
+      ! 1/(p+q) becomes 1/(p + q + pq/omega**2) wherever it stands
+      ow = 0.0_dp
+      if (env(PTR_RANGE_OMEGA) > 0.0_dp) ow = 1.0_dp/env(PTR_RANGE_OMEGA)**2
 
       ! Canonical order: the higher kind first in each pair, which is the
       ! direction the transfers run, and the higher pair first.
@@ -114,7 +131,7 @@ contains
          t = b; b = d; d = t
          t = npb; npb = npk; npk = t
       end if
-      call quartet(out, dims, [a, b, c, d], sh(a), sh(b), sh(c), sh(d), env, cutoff, sph, &
+      call quartet(out, dims, [a, b, c, d], sh(a), sh(b), sh(c), sh(d), env, cutoff, ow, sph, &
                    sh(a)%ntype*sh(b)%ntype, sh(a)%nctr*sh(b)%nctr, npb, &
                    sh(c)%ntype*sh(d)%ntype, sh(c)%nctr*sh(d)%nctr, npk, has_value)
       if (.not. has_value) call zero_block(out, dims, sh, sph)
@@ -123,13 +140,13 @@ contains
    ! Split off so that the automatic arrays take their sizes from the
    ! canonical quartet (ab|cd): nt type pairs, nc contraction pairs and np
    ! primitive pairs, for the bra (b) and the ket (k).
-   subroutine quartet(out, dims, perm, a, b, c, d, env, cutoff, sph, &
+   subroutine quartet(out, dims, perm, a, b, c, d, env, cutoff, ow, sph, &
                       ntb, ncb, npb, ntk, nck, npk, has_value)
       real(dp), intent(inout) :: out(0:*)
       integer,  intent(in)    :: dims(0:3), perm(0:3)
       type(shell_t), intent(in) :: a, b, c, d
       real(dp), intent(in)    :: env(0:*)
-      real(dp), intent(in)    :: cutoff
+      real(dp), intent(in)    :: cutoff, ow
       logical,  intent(in)    :: sph
       integer,  intent(in)    :: ntb, ncb, npb, ntk, nck, npk
       logical,  intent(out)   :: has_value
@@ -154,7 +171,7 @@ contains
       if (nket == 0) return
 
       call hgp_kernel(code, nbra, ncb, bp, kab, (nket + nl - 1)/nl, nck, kp, emin, kcd, &
-                      a%r - b%r, c%r - d%r, cutoff, sph, blk, has_value)
+                      a%r - b%r, c%r - d%r, cutoff, ow, sph, blk, has_value)
       if (.not. has_value) return
 
       nf = NF_KIND(rk)

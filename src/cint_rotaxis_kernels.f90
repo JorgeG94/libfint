@@ -79,76 +79,76 @@ contains
    ! sequence association: kab(nbra, ntt, ncb), kcd(VL, nkb, ntt, nck),
    ! res(ncomp, ncb, nck).
    subroutine rotaxis_kernel(code, nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                             gc, cutoff, res, any)
+                             gc, cutoff, ow, res, any)
       integer,  intent(in)  :: code, nbra, ncb, nkb, nck, nket
       real(dp), intent(in)  :: bp(nbra, 5), kab(*), kp(*), emin(nkb), kcd(*)
-      real(dp), intent(in)  :: gc(3), cutoff
+      real(dp), intent(in)  :: gc(3), cutoff, ow
       real(dp), intent(out) :: res(*)
       logical,  intent(out) :: any
       select case (code)
       case (0)
          call rotaxis_ssss(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (1)
          call rotaxis_sssp(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (2)
          call rotaxis_sssL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (11)
          call rotaxis_sspp(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (12)
          call rotaxis_sspL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (22)
          call rotaxis_ssLL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (101)
          call rotaxis_spsp(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (102)
          call rotaxis_spsL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (111)
          call rotaxis_sppp(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (112)
          call rotaxis_sppL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (122)
          call rotaxis_spLL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (202)
          call rotaxis_sLsL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (211)
          call rotaxis_sLpp(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (212)
          call rotaxis_sLpL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (222)
          call rotaxis_sLLL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (1111)
          call rotaxis_pppp(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (1112)
          call rotaxis_pppL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (1122)
          call rotaxis_ppLL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (1212)
          call rotaxis_pLpL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (1222)
          call rotaxis_pLLL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case (2222)
          call rotaxis_LLLL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, &
-                           gc, cutoff, res, any)
+                           gc, cutoff, ow, res, any)
       case default
          error stop 'cint_rotaxis_kernels: no kernel for this class'
       end select

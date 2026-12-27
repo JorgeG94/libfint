@@ -9,12 +9,12 @@ module rotaxis_sssp_m
    public :: rotaxis_sssp
 contains
    ! (ss|sp)  L=1: 3 bra accumulators, 4 contracted products, 3 components
-   subroutine rotaxis_sssp(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, gc, cutoff, &
+   subroutine rotaxis_sssp(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, gc, cutoff, ow, &
                       res, any)
       integer,  intent(in)  :: nbra, ncb, nkb, nck, nket
       real(dp), intent(in)  :: bp(nbra, 5), kab(nbra, 1, ncb)
       real(dp), intent(in)  :: kp(VL, nkb, 6), emin(nkb), kcd(VL, nkb, 1, nck)
-      real(dp), intent(in)  :: gc(3), cutoff
+      real(dp), intent(in)  :: gc(3), cutoff, ow
       real(dp), intent(out) :: res(3, ncb, nck)
       logical,  intent(out) :: any
       real(dp) :: gk(1, ncb, nbra), s(VL, 3, ncb), v(VL, 4, ncb, nck)
@@ -49,7 +49,7 @@ contains
             p = bp(bq,1); za = bp(bq,3)
             !$omp simd private(x)
             do i = 1, VL
-               x = 1.0_dp/(p + kp(i,kb,1))
+               x = 1.0_dp/(p + kp(i,kb,1) + p*kp(i,kb,1)*ow)
                zq(i) = za - kp(i,kb,6)
                m2a(i) = p*kp(i,kb,1)*x
                tt(i) = m2a(i)*(r2(i) + zq(i)*zq(i))

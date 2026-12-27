@@ -28,7 +28,8 @@ module cint_hgp_grad_2e
                        ATOM_OF, ANG_OF, NPRIM_OF, NCTR_OF, PTR_EXP, PTR_COEFF, &
                        PTR_COORD, ATM_SLOTS, BAS_SLOTS, NF_SP
    use cint_g1e, only: cint_common_fac_sp
-   use cint_envs, only: PTR_EXPCUTOFF, EXPCUTOFF, MIN_EXPCUTOFF
+   use cint_envs, only: PTR_RANGE_OMEGA, PTR_EXPCUTOFF, EXPCUTOFF, MIN_EXPCUTOFF
+   use cint_gen_grad2, only: int2e_ip1_cart, int2e_ip1_sph
    use cint_tab_cart2sph, only: g_trans_cart2sph
    use cint_workspace, only: cint_ws
    use cint_hgp_kernels, only: HGP_LMAX, &
@@ -85,6 +86,11 @@ contains
       real(dp), intent(in)    :: env(0:)
       type(cint_ws), intent(inout) :: ws
       logical :: has_value
+      ! these kernels have the full Coulomb operator only
+      if (env(PTR_RANGE_OMEGA) /= 0.0_dp) then
+         has_value = int2e_ip1_cart(out, dims, shls, atm, natm, bas, nbas, env, ws)
+         return
+      end if
       has_value = hgp_drv(out, dims, shls, atm, natm, bas, nbas, env, .false.)
    end function int2e_ip1_hgp_cart
 
@@ -95,6 +101,11 @@ contains
       real(dp), intent(in)    :: env(0:)
       type(cint_ws), intent(inout) :: ws
       logical :: has_value
+      ! these kernels have the full Coulomb operator only
+      if (env(PTR_RANGE_OMEGA) /= 0.0_dp) then
+         has_value = int2e_ip1_sph(out, dims, shls, atm, natm, bas, nbas, env, ws)
+         return
+      end if
       has_value = hgp_drv(out, dims, shls, atm, natm, bas, nbas, env, .true.)
    end function int2e_ip1_hgp_sph
 

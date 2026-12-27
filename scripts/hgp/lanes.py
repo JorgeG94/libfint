@@ -251,12 +251,12 @@ def emit_kernel(pl):
     o = []
     a = o.append
     a(f"   ! ({k[0]}{k[1]}|{k[2]}{k[3]})  {pl.summary()}")
-    a(f"   subroutine {name}(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, ab, cd, cutoff, sph, &")
+    a(f"   subroutine {name}(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, ab, cd, cutoff, ow, sph, &")
     a("                       res, any)")
     a("      integer,  intent(in)  :: nbra, ncb, nkb, nck")
     a(f"      real(dp), intent(in)  :: bp(nbra, 6), kab(nbra, {ntb}, ncb)")
     a(f"      real(dp), intent(in)  :: kp(VL, nkb, 8), emin(nkb), kcd(VL, nkb, {ntk}, nck)")
-    a("      real(dp), intent(in)  :: ab(3), cd(3), cutoff")
+    a("      real(dp), intent(in)  :: ab(3), cd(3), cutoff, ow")
     a("      logical,  intent(in)  :: sph")
     a(f"      real(dp), intent(out) :: res({LDC*pl.bra.nout}, ncb, nck)")
     a("      logical,  intent(out) :: any")
@@ -278,7 +278,7 @@ def emit_kernel(pl):
     a("            p = bp(bq,1)")
     a("            !$omp simd private(x, y, q0, q1, q2)")
     a("            do i = 1, VL")
-    a("               x = 1.0_dp/(p + kp(i,kb,1))")
+    a("               x = 1.0_dp/(p + kp(i,kb,1) + p*kp(i,kb,1)*ow)")
     for d in range(3):
         a(f"               q{d} = bp(bq,{3+d}) - kp(i,kb,{6+d})")
     a("               y = kp(i,kb,1)*x")

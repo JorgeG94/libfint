@@ -10,12 +10,12 @@ module hgp_dLLs_m
    public :: hgp_dLLs
 contains
    ! (dL|Ls)  dLLs: vrr=110 carried=16x4 hrr=4*22+24*4 comps=96
-   subroutine hgp_dLLs(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, ab, cd, cutoff, sph, &
+   subroutine hgp_dLLs(nbra, ncb, bp, kab, nkb, nck, kp, emin, kcd, ab, cd, cutoff, ow, sph, &
                        res, any)
       integer,  intent(in)  :: nbra, ncb, nkb, nck
       real(dp), intent(in)  :: bp(nbra, 6), kab(nbra, 2, ncb)
       real(dp), intent(in)  :: kp(VL, nkb, 8), emin(nkb), kcd(VL, nkb, 2, nck)
-      real(dp), intent(in)  :: ab(3), cd(3), cutoff
+      real(dp), intent(in)  :: ab(3), cd(3), cutoff, ow
       logical,  intent(in)  :: sph
       real(dp), intent(out) :: res(96, ncb, nck)
       logical,  intent(out) :: any
@@ -36,7 +36,7 @@ contains
             p = bp(bq,1)
             !$omp simd private(x, y, q0, q1, q2)
             do i = 1, VL
-               x = 1.0_dp/(p + kp(i,kb,1))
+               x = 1.0_dp/(p + kp(i,kb,1) + p*kp(i,kb,1)*ow)
                q0 = bp(bq,3) - kp(i,kb,6)
                q1 = bp(bq,4) - kp(i,kb,7)
                q2 = bp(bq,5) - kp(i,kb,8)

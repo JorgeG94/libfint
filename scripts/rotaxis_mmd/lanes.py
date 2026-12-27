@@ -266,12 +266,12 @@ def emit_kernel_lanes(f):
     a = o.append
     a(f"   ! ({k[0]}{k[1]}|{k[2]}{k[3]})  L={L}: {NS} bra accumulators, {NP} contracted products, "
       f"{NCOMP} components")
-    a(f"   subroutine {name}(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, gc, cutoff, &")
+    a(f"   subroutine {name}(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, gc, cutoff, ow, &")
     a(f"                      res, any)")
     a("      integer,  intent(in)  :: nbra, ncb, nkb, nck, nket")
     a(f"      real(dp), intent(in)  :: bp(nbra, 5), kab(nbra, {NTTB}, ncb)")
     a(f"      real(dp), intent(in)  :: kp(VL, nkb, 6), emin(nkb), kcd(VL, nkb, {NTTK}, nck)")
-    a("      real(dp), intent(in)  :: gc(3), cutoff")
+    a("      real(dp), intent(in)  :: gc(3), cutoff, ow")
     a(f"      real(dp), intent(out) :: res({NCOMP}, ncb, nck)")
     a("      logical,  intent(out) :: any")
     a(f"      real(dp) :: gk({NG}, ncb, nbra), s(VL, {NS}, ncb), " +
@@ -320,7 +320,7 @@ def emit_kernel_lanes(f):
     a("            p = bp(bq,1); za = bp(bq,3)")
     a("            !$omp simd private(x)")
     a("            do i = 1, VL")
-    a("               x = 1.0_dp/(p + kp(i,kb,1))")
+    a("               x = 1.0_dp/(p + kp(i,kb,1) + p*kp(i,kb,1)*ow)")
     a("               zq(i) = za - kp(i,kb,6)")
     a("               m2a(i) = p*kp(i,kb,1)*x")
     a("               tt(i) = m2a(i)*(r2(i) + zq(i)*zq(i))")
