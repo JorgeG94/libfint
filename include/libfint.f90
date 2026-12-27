@@ -66,7 +66,7 @@ module libcint_fortran
     ! metalquicha side is for. Reached here rather than through a hand-written
     ! `bind(C)` interface so that the caller needs no C marshalling of its own.
     use cint_ecp_drv,     only: ecp_scalar_cart, ecp_scalar_sph
-    use cint_ecp_deriv,   only: ecp_deriv1
+    use cint_ecp_deriv,   only: ecp_deriv1, ecp_deriv2
     use cint_ecp_num,     only: AS_ECPBAS_OFFSET, AS_NECPBAS, AS_RINV_ORIG_ATOM
     use cint_gen_int3c2e, only: int3c2e_ip1_cart, int3c2e_ip1_sph, &
                                 int3c2e_ip2_cart, int3c2e_ip2_sph, &
@@ -165,6 +165,10 @@ module libcint_fortran
     public :: libcint_ecp_cart, libcint_ecp_sph
     public :: libcint_ecp_ipnuc_cart, libcint_ecp_ipnuc_sph
     public :: libcint_ecp_iprinv_cart, libcint_ecp_iprinv_sph
+    public :: libcint_ecp_ipipnuc_cart, libcint_ecp_ipipnuc_sph
+    public :: libcint_ecp_ipnucip_cart, libcint_ecp_ipnucip_sph
+    public :: libcint_ecp_ipiprinv_cart, libcint_ecp_ipiprinv_sph
+    public :: libcint_ecp_iprinvip_cart, libcint_ecp_iprinvip_sph
     public :: libcint_1e_ovlp_sph, libcint_1e_kin_sph, libcint_1e_nuc_sph
     public :: libcint_1e_ipovlp_sph
     public :: libcint_1e_ipkin_cart, libcint_1e_ipnuc_cart, libcint_1e_iprinv_cart
@@ -1219,7 +1223,7 @@ contains
     end function libcint_ecp_sph
 
     ! ========================================================================
-    ! First derivatives of the scalar ECP over a shell pair.
+    ! First and second derivatives of the scalar ECP over a shell pair.
     !
     ! `ipnuc` is < nabla mu | U | nu > with U summed over every ECP centre;
     ! `iprinv` is the same with the potential of one atom alone, the atom
@@ -1228,8 +1232,14 @@ contains
     ! three blocks, x then y
     ! then z, each (di, dj). nabla acts on the electron, so the derivative
     ! with respect to the centre of mu is minus this.
+    !
+    ! The second derivatives have nine blocks, 3 a + b: `ipipnuc` is
+    ! < nabla_a nabla_b mu | U | nu > and `ipnucip` is
+    ! < nabla_a mu | U | nabla_b nu >; `ipiprinv` and `iprinvip` are the same
+    ! for one atom's potential.
 
-    function run_ecp_deriv(cart, one_atom, buf, shls, atm, natm, bas, nbas, env) result(ret)
+    function run_ecp_deriv(which, cart, one_atom, buf, shls, atm, natm, bas, nbas, env) result(ret)
+        integer,     intent(in)  :: which   ! 1 ip, 2 ipip, 3 ip on both sides
         logical,     intent(in)  :: cart, one_atom
         integer(ip), intent(in)  :: natm, nbas
         real(dp),    intent(out) :: buf(*)
@@ -1239,7 +1249,7 @@ contains
         real(dp),    intent(in)  :: env(*)
         integer(ip) :: ret
 
-        integer(ip) :: fshls(0:1), di, dj, ecpoff, necpbas, nb_all, nenv
+        integer(ip) :: fshls(0:1), di, dj, ecpoff, necpbas, nb_all, nenv, nc
 
         fshls(0) = shls(1); fshls(1) = shls(2)
         ecpoff  = int(env(AS_ECPBAS_OFFSET + 1), ip)
@@ -1255,16 +1265,22 @@ contains
             di = cint_cgto_spheric(fshls(0), bas(1:LIBCINT_BAS_SLOTS*nb_all))
             dj = cint_cgto_spheric(fshls(1), bas(1:LIBCINT_BAS_SLOTS*nb_all))
         end if
+        nc = merge(3, 9, which == 1)
         if (necpbas <= 0) then
-            buf(1:3*di*dj) = 0.0_dp
+            buf(1:nc*di*dj) = 0.0_dp
             ret = 0_ip
             return
         end if
         nenv = ecp_env_extent(shls, atm, natm, bas(1:LIBCINT_BAS_SLOTS*nb_all), &
                               nbas, ecpoff, necpbas)
 
-        ret = int(ecp_deriv1(cart, one_atom, buf(1:3*di*dj), fshls, atm, natm, &
-                             bas(1:LIBCINT_BAS_SLOTS*nb_all), env(1:nenv)), ip)
+        if (which == 1) then
+            ret = int(ecp_deriv1(cart, one_atom, buf(1:nc*di*dj), fshls, atm, natm, &
+                                 bas(1:LIBCINT_BAS_SLOTS*nb_all), env(1:nenv)), ip)
+        else
+            ret = int(ecp_deriv2(which == 3, cart, one_atom, buf(1:nc*di*dj), fshls, atm, natm, &
+                                 bas(1:LIBCINT_BAS_SLOTS*nb_all), env(1:nenv)), ip)
+        end if
     end function run_ecp_deriv
 
     function libcint_ecp_ipnuc_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
@@ -1276,7 +1292,7 @@ contains
         integer(ip), intent(in) :: nbas
         real(dp), intent(in) :: env(*)
         integer(ip) :: ret
-        ret = run_ecp_deriv(.true., .false., buf, shls, atm, natm, bas, nbas, env)
+        ret = run_ecp_deriv(1, .true., .false., buf, shls, atm, natm, bas, nbas, env)
     end function libcint_ecp_ipnuc_cart
 
     function libcint_ecp_ipnuc_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
@@ -1288,7 +1304,7 @@ contains
         integer(ip), intent(in) :: nbas
         real(dp), intent(in) :: env(*)
         integer(ip) :: ret
-        ret = run_ecp_deriv(.false., .false., buf, shls, atm, natm, bas, nbas, env)
+        ret = run_ecp_deriv(1, .false., .false., buf, shls, atm, natm, bas, nbas, env)
     end function libcint_ecp_ipnuc_sph
 
     function libcint_ecp_iprinv_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
@@ -1300,7 +1316,7 @@ contains
         integer(ip), intent(in) :: nbas
         real(dp), intent(in) :: env(*)
         integer(ip) :: ret
-        ret = run_ecp_deriv(.true., .true., buf, shls, atm, natm, bas, nbas, env)
+        ret = run_ecp_deriv(1, .true., .true., buf, shls, atm, natm, bas, nbas, env)
     end function libcint_ecp_iprinv_cart
 
     function libcint_ecp_iprinv_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
@@ -1312,8 +1328,104 @@ contains
         integer(ip), intent(in) :: nbas
         real(dp), intent(in) :: env(*)
         integer(ip) :: ret
-        ret = run_ecp_deriv(.false., .true., buf, shls, atm, natm, bas, nbas, env)
+        ret = run_ecp_deriv(1, .false., .true., buf, shls, atm, natm, bas, nbas, env)
     end function libcint_ecp_iprinv_sph
+
+    function libcint_ecp_ipipnuc_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run_ecp_deriv(2, .true., .false., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_ecp_ipipnuc_cart
+
+    function libcint_ecp_ipipnuc_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run_ecp_deriv(2, .false., .false., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_ecp_ipipnuc_sph
+
+    function libcint_ecp_ipnucip_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run_ecp_deriv(3, .true., .false., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_ecp_ipnucip_cart
+
+    function libcint_ecp_ipnucip_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run_ecp_deriv(3, .false., .false., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_ecp_ipnucip_sph
+
+    function libcint_ecp_ipiprinv_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run_ecp_deriv(2, .true., .true., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_ecp_ipiprinv_cart
+
+    function libcint_ecp_ipiprinv_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run_ecp_deriv(2, .false., .true., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_ecp_ipiprinv_sph
+
+    function libcint_ecp_iprinvip_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run_ecp_deriv(3, .true., .true., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_ecp_iprinvip_cart
+
+    function libcint_ecp_iprinvip_sph(buf, shls, atm, natm, bas, nbas, env) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip) :: ret
+        ret = run_ecp_deriv(3, .false., .true., buf, shls, atm, natm, bas, nbas, env)
+    end function libcint_ecp_iprinvip_sph
 
     function libcint_1e_ovlp_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
         real(dp), intent(out) :: buf(*)
