@@ -31,6 +31,7 @@ module cint_ecp_num
    public :: RADI_POWER, SO_TYPE_OF
    public :: AS_RINV_ORIG_ATOM, AS_ECPBAS_OFFSET, AS_NECPBAS
    public :: ecp_gauss_chebyshev, ecp_radial_grid
+   public :: ECP_STEEP, ECP_GRADED_MAX, ecp_graded_grid
    public :: ecp_sph_ine
    public :: ecp_factorial, ecp_factorial2, ecp_binom
 
@@ -85,6 +86,20 @@ module cint_ecp_num
    !> because 1 + xi goes negative there. It converges to the same integrals
    !> anyway, which is exactly why it is worth naming rather than open-coding.
    integer, parameter :: ECP_NRS = 2**ECP_LEVEL_MAX - 1
+
+   !> Shell pairs with a larger exponent use `ecp_graded_grid`: the points
+   !> above are too far apart for them
+   real(dp), parameter :: ECP_STEEP = 100.0_dp
+   !> The most points `ecp_graded_grid` returns
+   integer, parameter :: ECP_GRADED_MAX = 4096
+
+   !> The positive half of the 16-point Gauss-Legendre rule on [-1, 1]
+   real(dp), parameter :: GL_X(8) = [ &
+      0.095012509837637441_dp, 0.281603550779258915_dp, 0.458016777657227370_dp, 0.617876244402643771_dp, &
+      0.755404408355002999_dp, 0.865631202387831755_dp, 0.944575023073232600_dp, 0.989400934991649939_dp]
+   real(dp), parameter :: GL_W(8) = [ &
+      0.189450610455068502_dp, 0.182603415044923584_dp, 0.169156519395002536_dp, 0.149595988816576736_dp, &
+      0.124628971255533877_dp, 0.095158511682492786_dp, 0.062253523938647894_dp, 0.027152459411754096_dp]
 
    ! ---------------------------------------------------------------------
    ! Small tables.  Kept as data because they are exact integers up to the
@@ -191,6 +206,48 @@ contains
       rs(0:ECP_NRS - 1) = grid_rs
       ws(0:ECP_NRS - 1) = grid_ws
    end subroutine ecp_radial_grid
+
+   !> Radial grid for steep shells: Gauss-Legendre panels that get shorter
+   !> towards the ECP and towards the radius of each shell
+   !>
+   !> `r0` holds the distances of the two shells from the ECP, `amin` and
+   !> `amax` their smallest and largest exponents, `cmin` and `cmax` those of
+   !> the potential.  A panel is about as long as its distance from the nearest
+   !> of the three centres, down to the width of the steepest function there,
+   !> so every primitive of a contraction is resolved.  `n` is zero when the
+   !> two shells and the potential do not meet.
+   subroutine ecp_graded_grid(rs, ws, n, r0, amin, amax, cmin, cmax)
+      real(dp), intent(out) :: rs(0:), ws(0:)
+      integer, intent(out) :: n
+      real(dp), intent(in) :: r0(2), amin(2), amax(2), cmin, cmax
+
+      ! exp(-REACH) is where a Gaussian ends
+      real(dp), parameter :: REACH = 80.0_dp
+      real(dp) :: r, h, last, half
+      integer :: i, k
+
+      n = 0
+      r = max(0.0_dp, maxval(r0 - sqrt(REACH/amin)))
+      last = min(sqrt(REACH/cmin), minval(r0 + sqrt(REACH/amin)))
+      do while (r < last)
+         h = max(r, 1.0_dp/sqrt(cmax + sum(amax)))
+         do i = 1, 2
+            h = min(h, max(1.5_dp/sqrt(amax(i)), r - r0(i), 0.5_dp*(r0(i) - r)))
+         end do
+         h = min(h, last - r)
+         if (r + h == r) exit
+         if (n + 16 > ECP_GRADED_MAX) error stop "libfint: ECP radial grid too long"
+         half = 0.5_dp*h
+         do k = 1, 8
+            rs(n + 8 - k) = r + half*(1.0_dp - GL_X(k))
+            rs(n + 7 + k) = r + half*(1.0_dp + GL_X(k))
+            ws(n + 8 - k) = half*GL_W(k)
+            ws(n + 7 + k) = half*GL_W(k)
+         end do
+         n = n + 16
+         r = r + h
+      end do
+   end subroutine ecp_graded_grid
 
    pure subroutine ecp_gauss_chebyshev(rs, ws, n)
       real(dp), intent(out) :: rs(0:), ws(0:)
