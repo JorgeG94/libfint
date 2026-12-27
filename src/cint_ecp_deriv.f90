@@ -1,8 +1,9 @@
 !
-! First derivatives of the scalar ECP integrals.
+! First and second derivatives of the scalar ECP integrals.
 !
-! Translated from PySCF's pyscf/lib/gto/nr_ecp_deriv.c -- the first-derivative
-! part of it: `_deriv1_cart` and the four entry points built on it.
+! The first derivatives are translated from PySCF's
+! pyscf/lib/gto/nr_ecp_deriv.c: `_deriv1_cart` and the four entry points
+! built on it.  The second derivatives apply the same rule twice.
 !
 ! What is differentiated is the bra.  A Cartesian Gaussian obeys
 !
@@ -31,8 +32,11 @@
 ! shells of one atom have to be contiguous in `ecpbas`, which is how PySCF
 ! lays them out.
 !
-! The Hessian's integrals (ipipnuc, ipnucip and their one-atom forms) are in
-! the same C file and are not translated.
+! The second derivatives are, with nine components each, 3 a + b for the
+! derivatives a and b in the order they are written,
+!
+!     ipipnuc, ipiprinv    < nabla_a nabla_b mu | U | nu >
+!     ipnucip, iprinvip    < nabla_a mu | U | nabla_b nu >
 !
 module cint_ecp_deriv
    use cint_const, only: dp
@@ -47,13 +51,22 @@ module cint_ecp_deriv
    public :: ecp_ipnuc_cart, ecp_ipnuc_sph
    public :: ecp_iprinv_cart, ecp_iprinv_sph
    public :: ecp_deriv1, ecp_deriv1_cart
+   public :: ecp_ipipnuc_cart, ecp_ipipnuc_sph, ecp_ipnucip_cart, ecp_ipnucip_sph
+   public :: ecp_ipiprinv_cart, ecp_ipiprinv_sph, ecp_iprinvip_cart, ecp_iprinvip_sph
+   public :: ecp_deriv2, ecp_deriv2_cart
 
    !> Components of a first derivative
    integer, parameter :: NCOMP = 3
 
+   !> Which derivative the driver computes
+   integer, parameter :: DERIV_IP = 1, DERIV_IPIP = 2, DERIV_IPVIP = 3
+
    !> Highest total angular momentum the angular code's tables hold: CART_CUM
    !> in cint_ecp_ang is the count of Cartesian functions through l = 12.
    integer, parameter :: ANG_LMAX = 12
+
+   !> Highest angular momentum of one shell in cint_ecp_ang's power tables
+   integer, parameter :: SHELL_LMAX = 7
 
    !> The factor the kernels fold into a p shell, sqrt(3/(4 pi))
    real(dp), parameter :: FAC_P = 0.488602511902919921_dp
@@ -283,13 +296,160 @@ contains
       end do
    end function ecp_deriv1_cart
 
+   !> `< nabla nabla mu | U | nu >`, or `< nabla mu | U | nabla nu >` when
+   !> `both`, over one Cartesian shell pair
+   !>
+   !> Nine components; otherwise as `ecp_deriv1_cart`.
+   function ecp_deriv2_cart(both, gctr, shls, ecpbas, necpbas, atm, natm, bas, env) &
+      result(has_value)
+      logical, intent(in) :: both
+      real(dp), intent(inout) :: gctr(0:)
+      integer, intent(in) :: shls(0:1), ecpbas(0:), necpbas, atm(0:), bas(0:), natm
+      real(dp), intent(in) :: env(0:)
+      integer :: has_value
+
+      integer :: ish, jsh, li, lj, npi, npj, nci, ncj, nfi, nfj, nfb, nfk, di, dj, dij
+      integer :: pai, paj, pci, pcj, nfak, ip, jp, ic, jc, i, j, n, c, m, side
+      real(dp) :: fac, ai, aj
+      integer, allocatable :: fakbas(:)
+      real(dp), allocatable :: k(:, :), d1(:, :), g(:), gprim(:)
+
+      has_value = 0
+      if (necpbas == 0) return
+
+      ish = shls(0); jsh = shls(1)
+      li = bas(ANG_OF + ish*BAS_SLOTS); lj = bas(ANG_OF + jsh*BAS_SLOTS)
+      if (li + lj + 2 > ANG_LMAX .or. li + merge(1, 2, both) > SHELL_LMAX &
+          .or. lj + merge(1, 0, both) > SHELL_LMAX) then
+         error stop "cint_ecp_deriv: a second derivative exceeds the ECP angular tables"
+      end if
+      npi = bas(NPRIM_OF + ish*BAS_SLOTS); npj = bas(NPRIM_OF + jsh*BAS_SLOTS)
+      nci = bas(NCTR_OF + ish*BAS_SLOTS); ncj = bas(NCTR_OF + jsh*BAS_SLOTS)
+      nfi = cint_len_cart(li); nfj = cint_len_cart(lj)
+      di = nfi*nci; dj = nfj*ncj; dij = di*dj
+      pai = bas(PTR_EXP + ish*BAS_SLOTS); paj = bas(PTR_EXP + jsh*BAS_SLOTS)
+      pci = bas(PTR_COEFF + ish*BAS_SLOTS); pcj = bas(PTR_COEFF + jsh*BAS_SLOTS)
+
+      nfak = npi + npj
+      allocate (fakbas(0:nfak*BAS_SLOTS - 1))
+      call uncontract_bas(fakbas, shls, bas)
+      nfb = cint_len_cart(li + merge(1, 2, both)); nfk = cint_len_cart(lj + 1)
+      allocate (k(0:nfb*nfk - 1, -1:1), d1(0:NCOMP*nfb*nfk - 1, -1:1))
+      allocate (g(0:NCOMP*nfb*nfk - 1), gprim(0:NCOMP*NCOMP*nfi*nfj - 1))
+
+      do jp = 0, npj - 1
+         do ip = 0, npi - 1
+            ai = env(pai + ip); aj = env(paj + jp)
+
+            ! d1(:,side): the shell pair with the bra raised or lowered, after
+            ! the derivative that acts first; NCOMP blocks (bra, ket).
+            do side = -1, 1, 2
+               if (li + side < 0) cycle
+               if (both) then
+                  call kernel(li + side, lj + 1, k(:, 1), transposed=.true.)
+                  if (lj > 0) call kernel(li + side, lj - 1, k(:, -1), transposed=.true.)
+                  call nabla(g, k(:, 1), k(:, -1), aj, lj, cint_len_cart(li + side))
+                  call transpose_blocks(d1(:, side), g, nfj, cint_len_cart(li + side))
+               else
+                  call kernel(li + side + 1, lj, k(:, 1), transposed=.false.)
+                  if (li + side > 0) call kernel(li + side - 1, lj, k(:, -1), transposed=.false.)
+                  call nabla(d1(:, side), k(:, 1), k(:, -1), ai, li + side, nfj)
+               end if
+            end do
+            do c = 0, NCOMP - 1
+               call nabla(g, d1(c*cint_len_cart(li + 1)*nfj:, 1), &
+                          d1(c*cint_len_cart(max(li - 1, 0))*nfj:, -1), ai, li, nfj)
+               do m = 0, NCOMP - 1
+                  n = (NCOMP*m + c)*nfi*nfj
+                  gprim(n:n + nfi*nfj - 1) = g(m*nfi*nfj:(m + 1)*nfi*nfj - 1)
+               end do
+            end do
+
+            do jc = 0, ncj - 1
+               do ic = 0, nci - 1
+                  ! The fake shells carry their exponents as coefficients.
+                  fac = env(pci + ic*npi + ip)*env(pcj + jc*npj + jp)/(ai*aj)
+                  n = jc*nfj*di + ic*nfi
+                  do c = 0, NCOMP*NCOMP - 1
+                     do j = 0, nfj - 1
+                        do i = 0, nfi - 1
+                           gctr(c*dij + n + j*di + i) = gctr(c*dij + n + j*di + i) &
+                                                        + fac*gprim(c*nfi*nfj + j*nfi + i)
+                        end do
+                     end do
+                  end do
+               end do
+            end do
+         end do
+      end do
+
+   contains
+
+      !> The primitive pair with angular momenta `la` and `lb`
+      subroutine kernel(la, lb, buf, transposed)
+         integer, intent(in) :: la, lb
+         real(dp), intent(out) :: buf(0:)
+         logical, intent(in) :: transposed
+         real(dp) :: t(0:cint_len_cart(la)*cint_len_cart(lb) - 1)
+         integer :: nab
+         nab = size(t)
+         fakbas(ANG_OF + ip*BAS_SLOTS) = la
+         fakbas(ANG_OF + (npi + jp)*BAS_SLOTS) = lb
+         t = 0.0_dp
+         has_value = ior(has_value, ecp_type1_cart(t, [ip, npi + jp], ecpbas, necpbas, &
+                                                   atm, natm, fakbas, nfak, env))
+         has_value = ior(has_value, ecp_type2_cart(t, [ip, npi + jp], ecpbas, necpbas, &
+                                                   atm, natm, fakbas, nfak, env))
+         if (transposed) then
+            call transpose_block(buf, t, cint_len_cart(la), cint_len_cart(lb))
+         else
+            buf(0:nab - 1) = t
+         end if
+      end subroutine kernel
+
+   end function ecp_deriv2_cart
+
+   !> `nabla` on the first index of a block, from its raised and lowered partners
+   pure subroutine nabla(out, up, down, a, l, n)
+      real(dp), intent(out) :: out(0:)
+      real(dp), intent(in) :: up(0:), down(0:), a
+      integer, intent(in) :: l, n
+      call l_down(out, up, 1.0_dp, a, l, n)
+      if (l > 0) call l_up(out, down, 1.0_dp, l, n)
+   end subroutine nabla
+
+   !> `b(j,i) = a(i,j)` for an `(ni, nj)` block
+   pure subroutine transpose_block(b, a, ni, nj)
+      real(dp), intent(inout) :: b(0:)
+      real(dp), intent(in) :: a(0:)
+      integer, intent(in) :: ni, nj
+      integer :: i, j
+      do j = 0, nj - 1
+         do i = 0, ni - 1
+            b(i*nj + j) = a(j*ni + i)
+         end do
+      end do
+   end subroutine transpose_block
+
+   !> The same for the three components of a derivative
+   pure subroutine transpose_blocks(b, a, ni, nj)
+      real(dp), intent(inout) :: b(0:)
+      real(dp), intent(in) :: a(0:)
+      integer, intent(in) :: ni, nj
+      integer :: c
+      do c = 0, NCOMP - 1
+         call transpose_block(b(c*ni*nj:), a(c*ni*nj:), ni, nj)
+      end do
+   end subroutine transpose_blocks
+
    !> The shell pair's block in the requested basis, placed in `out`
    !>
    !> The potential is `nsh` rows of `ecpbas` starting at row `first`.  With
    !> `first < 0` or `nsh == 0` it is empty: `out` is zeroed and the result is
    !> 0, as for a pair the overlap screen rejects.
-   function deriv1_driver(cart, out, shls, first, nsh, atm, natm, bas, env, dims) &
+   function deriv_driver(which, cart, out, shls, first, nsh, atm, natm, bas, env, dims) &
       result(has_value)
+      integer, intent(in) :: which
       logical, intent(in) :: cart
       real(dp), intent(inout) :: out(0:)
       integer, intent(in) :: shls(0:1), first, nsh, atm(0:), bas(0:), natm
@@ -297,7 +457,7 @@ contains
       integer, intent(in), optional :: dims(0:1)
       integer :: has_value
 
-      integer :: li, lj, nci, ncj, dic, djc, di, dj, c, nout, offset
+      integer :: li, lj, nci, ncj, dic, djc, di, dj, c, nc, nout, offset
       real(dp), allocatable :: gcart(:), gsph(:)
 
       li = bas(ANG_OF + shls(0)*BAS_SLOTS); lj = bas(ANG_OF + shls(1)*BAS_SLOTS)
@@ -311,26 +471,32 @@ contains
       nout = di*dj
       if (present(dims)) nout = dims(0)*dims(1)
 
-      allocate (gcart(0:NCOMP*dic*djc - 1))
+      nc = merge(NCOMP, NCOMP*NCOMP, which == DERIV_IP)
+      allocate (gcart(0:nc*dic*djc - 1))
       gcart = 0.0_dp
       has_value = 0
       if (first >= 0 .and. nsh > 0) then
          offset = int(env(AS_ECPBAS_OFFSET))*BAS_SLOTS + first*BAS_SLOTS
-         has_value = ecp_deriv1_cart(gcart, shls, bas(offset:), nsh, atm, natm, bas, env)
+         if (which == DERIV_IP) then
+            has_value = ecp_deriv1_cart(gcart, shls, bas(offset:), nsh, atm, natm, bas, env)
+         else
+            has_value = ecp_deriv2_cart(which == DERIV_IPVIP, gcart, shls, bas(offset:), nsh, &
+                                        atm, natm, bas, env)
+         end if
       end if
 
       if (cart) then
-         do c = 0, NCOMP - 1
+         do c = 0, nc - 1
             call ecp_distribute(out(c*nout:), gcart(c*dic*djc:), dims, di, dj, has_value == 0)
          end do
       else
          allocate (gsph(0:di*dj - 1))
-         do c = 0, NCOMP - 1
+         do c = 0, nc - 1
             if (has_value /= 0) call ecp_cart_to_sph(gsph, gcart(c*dic*djc:), li, lj, nci, ncj)
             call ecp_distribute(out(c*nout:), gsph, dims, di, dj, has_value == 0)
          end do
       end if
-   end function deriv1_driver
+   end function deriv_driver
 
    !> The ECP rows of the atom `env` names
    pure subroutine atom_shells(env, bas, first, nsh)
@@ -371,8 +537,32 @@ contains
          first = 0
          nsh = int(env(AS_NECPBAS))
       end if
-      has_value = deriv1_driver(cart, out, shls, first, nsh, atm, natm, bas, env, dims)
+      has_value = deriv_driver(DERIV_IP, cart, out, shls, first, nsh, atm, natm, bas, env, dims)
    end function ecp_deriv1
+
+   !> Either second-derivative integral over a shell pair, in either basis
+   !>
+   !> `both` selects one derivative on each side over two on the bra.  `out`
+   !> holds nine blocks; the rest is as for `ecp_deriv1`.
+   function ecp_deriv2(both, cart, one_atom, out, shls, atm, natm, bas, env, dims) &
+      result(has_value)
+      logical, intent(in) :: both, cart, one_atom
+      real(dp), intent(inout) :: out(0:)
+      integer, intent(in) :: shls(0:1), atm(0:), bas(0:), natm
+      real(dp), intent(in) :: env(0:)
+      integer, intent(in), optional :: dims(0:1)
+      integer :: has_value
+      integer :: first, nsh
+
+      if (one_atom) then
+         call atom_shells(env, bas, first, nsh)
+      else
+         first = 0
+         nsh = int(env(AS_NECPBAS))
+      end if
+      has_value = deriv_driver(merge(DERIV_IPVIP, DERIV_IPIP, both), cart, out, shls, first, nsh, &
+                               atm, natm, bas, env, dims)
+   end function ecp_deriv2
 
    !> `< nabla mu | U | nu >` over a shell pair, spherical basis
    !>
@@ -429,5 +619,93 @@ contains
 
       has_value = ecp_deriv1(.true., .true., out, shls, atm, natm, bas, env, dims)
    end function ecp_iprinv_cart
+
+   !> `< nabla nabla mu | U | nu >` over a shell pair, spherical basis
+   function ecp_ipipnuc_sph(out, shls, atm, natm, bas, nbas, env, dims) result(has_value)
+      real(dp), intent(inout) :: out(0:)
+      integer, intent(in) :: shls(0:1), atm(0:), bas(0:), natm, nbas
+      real(dp), intent(in) :: env(0:)
+      integer, intent(in), optional :: dims(0:1)
+      integer :: has_value
+
+      has_value = ecp_deriv2(.false., .false., .false., out, shls, atm, natm, bas, env, dims)
+   end function ecp_ipipnuc_sph
+
+   !> `< nabla nabla mu | U | nu >` over a shell pair, Cartesian basis
+   function ecp_ipipnuc_cart(out, shls, atm, natm, bas, nbas, env, dims) result(has_value)
+      real(dp), intent(inout) :: out(0:)
+      integer, intent(in) :: shls(0:1), atm(0:), bas(0:), natm, nbas
+      real(dp), intent(in) :: env(0:)
+      integer, intent(in), optional :: dims(0:1)
+      integer :: has_value
+
+      has_value = ecp_deriv2(.false., .true., .false., out, shls, atm, natm, bas, env, dims)
+   end function ecp_ipipnuc_cart
+
+   !> `< nabla mu | U | nabla nu >` over a shell pair, spherical basis
+   function ecp_ipnucip_sph(out, shls, atm, natm, bas, nbas, env, dims) result(has_value)
+      real(dp), intent(inout) :: out(0:)
+      integer, intent(in) :: shls(0:1), atm(0:), bas(0:), natm, nbas
+      real(dp), intent(in) :: env(0:)
+      integer, intent(in), optional :: dims(0:1)
+      integer :: has_value
+
+      has_value = ecp_deriv2(.true., .false., .false., out, shls, atm, natm, bas, env, dims)
+   end function ecp_ipnucip_sph
+
+   !> `< nabla mu | U | nabla nu >` over a shell pair, Cartesian basis
+   function ecp_ipnucip_cart(out, shls, atm, natm, bas, nbas, env, dims) result(has_value)
+      real(dp), intent(inout) :: out(0:)
+      integer, intent(in) :: shls(0:1), atm(0:), bas(0:), natm, nbas
+      real(dp), intent(in) :: env(0:)
+      integer, intent(in), optional :: dims(0:1)
+      integer :: has_value
+
+      has_value = ecp_deriv2(.true., .true., .false., out, shls, atm, natm, bas, env, dims)
+   end function ecp_ipnucip_cart
+
+   !> `< nabla nabla mu | U_C | nu >` over a shell pair, spherical basis
+   function ecp_ipiprinv_sph(out, shls, atm, natm, bas, nbas, env, dims) result(has_value)
+      real(dp), intent(inout) :: out(0:)
+      integer, intent(in) :: shls(0:1), atm(0:), bas(0:), natm, nbas
+      real(dp), intent(in) :: env(0:)
+      integer, intent(in), optional :: dims(0:1)
+      integer :: has_value
+
+      has_value = ecp_deriv2(.false., .false., .true., out, shls, atm, natm, bas, env, dims)
+   end function ecp_ipiprinv_sph
+
+   !> `< nabla nabla mu | U_C | nu >` over a shell pair, Cartesian basis
+   function ecp_ipiprinv_cart(out, shls, atm, natm, bas, nbas, env, dims) result(has_value)
+      real(dp), intent(inout) :: out(0:)
+      integer, intent(in) :: shls(0:1), atm(0:), bas(0:), natm, nbas
+      real(dp), intent(in) :: env(0:)
+      integer, intent(in), optional :: dims(0:1)
+      integer :: has_value
+
+      has_value = ecp_deriv2(.false., .true., .true., out, shls, atm, natm, bas, env, dims)
+   end function ecp_ipiprinv_cart
+
+   !> `< nabla mu | U_C | nabla nu >` over a shell pair, spherical basis
+   function ecp_iprinvip_sph(out, shls, atm, natm, bas, nbas, env, dims) result(has_value)
+      real(dp), intent(inout) :: out(0:)
+      integer, intent(in) :: shls(0:1), atm(0:), bas(0:), natm, nbas
+      real(dp), intent(in) :: env(0:)
+      integer, intent(in), optional :: dims(0:1)
+      integer :: has_value
+
+      has_value = ecp_deriv2(.true., .false., .true., out, shls, atm, natm, bas, env, dims)
+   end function ecp_iprinvip_sph
+
+   !> `< nabla mu | U_C | nabla nu >` over a shell pair, Cartesian basis
+   function ecp_iprinvip_cart(out, shls, atm, natm, bas, nbas, env, dims) result(has_value)
+      real(dp), intent(inout) :: out(0:)
+      integer, intent(in) :: shls(0:1), atm(0:), bas(0:), natm, nbas
+      real(dp), intent(in) :: env(0:)
+      integer, intent(in), optional :: dims(0:1)
+      integer :: has_value
+
+      has_value = ecp_deriv2(.true., .true., .true., out, shls, atm, natm, bas, env, dims)
+   end function ecp_iprinvip_cart
 
 end module cint_ecp_deriv

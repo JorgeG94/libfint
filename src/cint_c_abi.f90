@@ -87,7 +87,7 @@ module cint_c_abi
                               int2e_ipvip1ipvip2_cart, int2e_ipvip1ipvip2_sph
    use cint_1e_grids,   only: int1e_grids_cart, int1e_grids_sph
    use cint_ecp_drv,    only: ecp_scalar_cart, ecp_scalar_sph
-   use cint_ecp_deriv,  only: ecp_deriv1
+   use cint_ecp_deriv,  only: ecp_deriv1, ecp_deriv2
    use cint_ecp_num,    only: AS_ECPBAS_OFFSET, AS_NECPBAS
    ! The Fock-build set: overlap, kinetic and nuclear for the core Hamiltonian,
    ! the four-centre integral itself, the two- and three-centre ones density
@@ -3574,18 +3574,20 @@ contains
       end if
    end function c_ECPscalar_cart
 
-   ! First derivatives of the scalar ECP: three components, so `out` is three
-   ! times the block (or three times dims(0)*dims(1)).  The one-atom forms
+   ! Derivatives of the scalar ECP: 1 is ip, 2 ipip and 3 ip on both sides,
+   ! with three or nine components, so `out` is that many times the block (or
+   ! that many times dims(0)*dims(1)).  The one-atom forms
    ! read their atom from env slot AS_RINV_ORIG_ATOM, as the C does.
-   function ecp_deriv_abi(cart, one_atom, out, dims, shls, atm, natm, bas, nbas, env) &
+   function ecp_deriv_abi(which, cart, one_atom, out, dims, shls, atm, natm, bas, nbas, env) &
          result(ret)
+      integer,        intent(in) :: which
       logical,        intent(in) :: cart, one_atom
       type(c_ptr),    intent(in) :: out, dims, shls, atm, bas, env
       integer(c_int), intent(in) :: natm, nbas
       integer(c_int)        :: ret
       integer(c_int), pointer :: pshls(:), patm(:), pbas(:), pdims(:)
       real(c_double), pointer :: pout(:), penv(:)
-      integer :: fshls(0:1), di, dj, ecpoff, necpbas, nb_all
+      integer :: fshls(0:1), di, dj, ecpoff, necpbas, nb_all, nc
 
       ret = 0_c_int
       ! A NULL `out` asks for a cache size; see c_ECPscalar_sph.
@@ -3607,15 +3609,26 @@ contains
       end if
       call c_f_pointer(env, penv, [ecp_env_len(pshls, int(pbas), int(nbas), ecpoff, &
                                                max(necpbas, 0))])
+      nc = merge(3, 9, which == 1)
       if (c_associated(dims)) then
          call c_f_pointer(dims, pdims, [2])
-         call c_f_pointer(out, pout, [3*int(pdims(1))*int(pdims(2))])
-         ret = int(ecp_deriv1(cart, one_atom, pout, fshls, int(patm), int(natm), int(pbas), &
-                              penv, [int(pdims(1)), int(pdims(2))]), c_int)
+         call c_f_pointer(out, pout, [nc*int(pdims(1))*int(pdims(2))])
+         if (which == 1) then
+            ret = int(ecp_deriv1(cart, one_atom, pout, fshls, int(patm), int(natm), int(pbas), &
+                                 penv, [int(pdims(1)), int(pdims(2))]), c_int)
+         else
+            ret = int(ecp_deriv2(which == 3, cart, one_atom, pout, fshls, int(patm), int(natm), &
+                                 int(pbas), penv, [int(pdims(1)), int(pdims(2))]), c_int)
+         end if
       else
-         call c_f_pointer(out, pout, [3*di*dj])
-         ret = int(ecp_deriv1(cart, one_atom, pout, fshls, int(patm), int(natm), int(pbas), &
-                              penv), c_int)
+         call c_f_pointer(out, pout, [nc*di*dj])
+         if (which == 1) then
+            ret = int(ecp_deriv1(cart, one_atom, pout, fshls, int(patm), int(natm), int(pbas), &
+                                 penv), c_int)
+         else
+            ret = int(ecp_deriv2(which == 3, cart, one_atom, pout, fshls, int(patm), int(natm), &
+                                 int(pbas), penv), c_int)
+         end if
       end if
    end function ecp_deriv_abi
 
@@ -3624,7 +3637,7 @@ contains
       type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
       integer(c_int), value :: natm, nbas
       integer(c_int)        :: ret
-      ret = ecp_deriv_abi(.false., .false., out, dims, shls, atm, natm, bas, nbas, env)
+      ret = ecp_deriv_abi(1, .false., .false., out, dims, shls, atm, natm, bas, nbas, env)
    end function c_ECPscalar_ipnuc_sph
 
    function c_ECPscalar_ipnuc_cart(out, dims, shls, atm, natm, bas, nbas, env, opt, &
@@ -3632,7 +3645,7 @@ contains
       type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
       integer(c_int), value :: natm, nbas
       integer(c_int)        :: ret
-      ret = ecp_deriv_abi(.true., .false., out, dims, shls, atm, natm, bas, nbas, env)
+      ret = ecp_deriv_abi(1, .true., .false., out, dims, shls, atm, natm, bas, nbas, env)
    end function c_ECPscalar_ipnuc_cart
 
    function c_ECPscalar_iprinv_sph(out, dims, shls, atm, natm, bas, nbas, env, opt, &
@@ -3640,7 +3653,7 @@ contains
       type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
       integer(c_int), value :: natm, nbas
       integer(c_int)        :: ret
-      ret = ecp_deriv_abi(.false., .true., out, dims, shls, atm, natm, bas, nbas, env)
+      ret = ecp_deriv_abi(1, .false., .true., out, dims, shls, atm, natm, bas, nbas, env)
    end function c_ECPscalar_iprinv_sph
 
    function c_ECPscalar_iprinv_cart(out, dims, shls, atm, natm, bas, nbas, env, opt, &
@@ -3648,7 +3661,71 @@ contains
       type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
       integer(c_int), value :: natm, nbas
       integer(c_int)        :: ret
-      ret = ecp_deriv_abi(.true., .true., out, dims, shls, atm, natm, bas, nbas, env)
+      ret = ecp_deriv_abi(1, .true., .true., out, dims, shls, atm, natm, bas, nbas, env)
    end function c_ECPscalar_iprinv_cart
+
+   function c_ECPscalar_ipipnuc_sph(out, dims, shls, atm, natm, bas, nbas, env, opt, &
+                               cache) result(ret) bind(C, name="ECPscalar_ipipnuc_sph")
+      type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
+      integer(c_int), value :: natm, nbas
+      integer(c_int)        :: ret
+      ret = ecp_deriv_abi(2, .false., .false., out, dims, shls, atm, natm, bas, nbas, env)
+   end function c_ECPscalar_ipipnuc_sph
+
+   function c_ECPscalar_ipipnuc_cart(out, dims, shls, atm, natm, bas, nbas, env, opt, &
+                               cache) result(ret) bind(C, name="ECPscalar_ipipnuc_cart")
+      type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
+      integer(c_int), value :: natm, nbas
+      integer(c_int)        :: ret
+      ret = ecp_deriv_abi(2, .true., .false., out, dims, shls, atm, natm, bas, nbas, env)
+   end function c_ECPscalar_ipipnuc_cart
+
+   function c_ECPscalar_ipnucip_sph(out, dims, shls, atm, natm, bas, nbas, env, opt, &
+                               cache) result(ret) bind(C, name="ECPscalar_ipnucip_sph")
+      type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
+      integer(c_int), value :: natm, nbas
+      integer(c_int)        :: ret
+      ret = ecp_deriv_abi(3, .false., .false., out, dims, shls, atm, natm, bas, nbas, env)
+   end function c_ECPscalar_ipnucip_sph
+
+   function c_ECPscalar_ipnucip_cart(out, dims, shls, atm, natm, bas, nbas, env, opt, &
+                               cache) result(ret) bind(C, name="ECPscalar_ipnucip_cart")
+      type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
+      integer(c_int), value :: natm, nbas
+      integer(c_int)        :: ret
+      ret = ecp_deriv_abi(3, .true., .false., out, dims, shls, atm, natm, bas, nbas, env)
+   end function c_ECPscalar_ipnucip_cart
+
+   function c_ECPscalar_ipiprinv_sph(out, dims, shls, atm, natm, bas, nbas, env, opt, &
+                               cache) result(ret) bind(C, name="ECPscalar_ipiprinv_sph")
+      type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
+      integer(c_int), value :: natm, nbas
+      integer(c_int)        :: ret
+      ret = ecp_deriv_abi(2, .false., .true., out, dims, shls, atm, natm, bas, nbas, env)
+   end function c_ECPscalar_ipiprinv_sph
+
+   function c_ECPscalar_ipiprinv_cart(out, dims, shls, atm, natm, bas, nbas, env, opt, &
+                               cache) result(ret) bind(C, name="ECPscalar_ipiprinv_cart")
+      type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
+      integer(c_int), value :: natm, nbas
+      integer(c_int)        :: ret
+      ret = ecp_deriv_abi(2, .true., .true., out, dims, shls, atm, natm, bas, nbas, env)
+   end function c_ECPscalar_ipiprinv_cart
+
+   function c_ECPscalar_iprinvip_sph(out, dims, shls, atm, natm, bas, nbas, env, opt, &
+                               cache) result(ret) bind(C, name="ECPscalar_iprinvip_sph")
+      type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
+      integer(c_int), value :: natm, nbas
+      integer(c_int)        :: ret
+      ret = ecp_deriv_abi(3, .false., .true., out, dims, shls, atm, natm, bas, nbas, env)
+   end function c_ECPscalar_iprinvip_sph
+
+   function c_ECPscalar_iprinvip_cart(out, dims, shls, atm, natm, bas, nbas, env, opt, &
+                               cache) result(ret) bind(C, name="ECPscalar_iprinvip_cart")
+      type(c_ptr),    value :: out, dims, shls, atm, bas, env, opt, cache
+      integer(c_int), value :: natm, nbas
+      integer(c_int)        :: ret
+      ret = ecp_deriv_abi(3, .true., .true., out, dims, shls, atm, natm, bas, nbas, env)
+   end function c_ECPscalar_iprinvip_cart
 
 end module cint_c_abi
