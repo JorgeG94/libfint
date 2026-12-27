@@ -2,626 +2,532 @@
 ! LLLL: L=4 comps=256 S=79 g=8 r=399 (terms 1080) km=29 cm=22 assembly terms=654
 module rotaxis_LLLL_m
    use cint_const, only: dp
-   use cint_rotaxis_boys, only: boys
+   use cint_rotaxis_lanes, only: int64, VL, BOYS_TMAX, boys_tab, SQRT_PI_2, &
+                                 INV_LN2, LN2_HI, LN2_LO, TWO_52, EXP_C
    implicit none
    private
    public :: rotaxis_LLLL
 contains
-   ! (LL|LL)  L=4: 79 bra accumulators, 399 ket accumulators, 256 components
-   subroutine rotaxis_LLLL(nbra, ncb, bp, kab, nket, nck, kp, kcd, gc, cutoff, res, any)
-      integer,  intent(in)  :: nbra, ncb, nket, nck
-      real(dp), intent(in)  :: bp(5, nbra), kab(4*ncb, nbra)
-      real(dp), intent(in)  :: kp(7, nket), kcd(4*nck, nket), gc(3), cutoff
-      real(dp), intent(out) :: res(256, ncb*nck)
+   ! (LL|LL)  L=4: 79 bra accumulators, 386 contracted products, 256 components
+   subroutine rotaxis_LLLL(nbra, ncb, bp, kab, nkb, nck, nket, kp, emin, kcd, gc, cutoff, &
+                      res, any)
+      integer,  intent(in)  :: nbra, ncb, nkb, nck, nket
+      real(dp), intent(in)  :: bp(nbra, 5), kab(nbra, 4, ncb)
+      real(dp), intent(in)  :: kp(VL, nkb, 6), emin(nkb), kcd(VL, nkb, 4, nck)
+      real(dp), intent(in)  :: gc(3), cutoff
+      real(dp), intent(out) :: res(256, ncb, nck)
       logical,  intent(out) :: any
-      real(dp) :: s(79, ncb), r(399, ncb, nck), t(399)
-      real(dp) :: f(0:4), b(0:4)
-      real(dp) :: p, ip, za, zb, eab, q, iq, yc, yd, ax, az, ecd
-      real(dp) :: zq, alpha, tt, w, m2a, Rs, Rc, cy
-      real(dp) :: g(8), km(29), cm(22), zq2, zq3, zq4
-      integer :: kq, bq, cc, ck, n
+      real(dp) :: gk(10, ncb, nbra), s(VL, 79, ncb), v(476, ncb, nck)
+      real(dp) :: ut(64, VL)
+      real(dp) :: kt(VL, 36, nck), u(VL, 77), vs(500), cw(561), cm(22)
+      real(dp) :: tt(VL), ft(VL), w(VL), m2a(VL), zq(VL), r2(VL), bz(VL, 15)
+      real(dp) :: p, ip, za, zb, x, x2, Rs, Rc, cy
+      real(dp) :: e, r, t2, ak, f0, f1, f2, f3, f4, wa1, wa2, wa3, wa4
+      real(dp) :: zq2, zq3, zq4
+      real(dp) :: iq, yc, yd, ax
+      integer  :: kb, bq, cc, ck, i, n, kr
+      integer(int64) :: kbits
+      logical  :: hit, first
 
       Rs = gc(1); Rc = gc(2); cy = gc(3)
       any = .false.
-      r = 0.0_dp
-      do kq = 1, nket
-         q = kp(1,kq); iq = kp(2,kq); yc = kp(3,kq); yd = kp(4,kq)
-         ax = kp(5,kq); az = kp(6,kq); ecd = kp(7,kq)
-         s = 0.0_dp
-         do bq = 1, nbra
-            eab = bp(5,bq)
-            if (eab + ecd > cutoff) cycle
-            any = .true.
-            p = bp(1,bq); ip = bp(2,bq); za = bp(3,bq); zb = bp(4,bq)
-            zq = za - az
-            alpha = p*q/(p + q)
-            tt = alpha*(ax*ax + cy*cy + zq*zq)
-            call boys(f, tt, 4)
-            w = 1.0_dp/sqrt(p + q)
-            m2a = -2.0_dp*alpha
-            do n = 0, 4
-               b(n) = w*f(n)
-               w = w*m2a
-            end do
-            zq2 = zq*zq
-            zq3 = zq2*zq
-            zq4 = zq3*zq
-            g(1) = 1.0_dp
-            g(2) = ip
-            g(3) = za
-            g(4) = ip*ip
-            g(5) = ip*za
-            g(6) = zb
-            g(7) = ip*zb
-            g(8) = za*zb
-            do cc = 1, ncb
-               s(1,cc) = s(1,cc) + kab(1+4*(cc-1),bq)*b(0)
-               s(2,cc) = s(2,cc) + kab(2+4*(cc-1),bq)*g(2)*b(1)
-               s(3,cc) = s(3,cc) + kab(2+4*(cc-1),bq)*g(3)*b(0)
-               s(4,cc) = s(4,cc) + kab(2+4*(cc-1),bq)*g(2)*b(1)*zq
-               s(5,cc) = s(5,cc) + kab(3+4*(cc-1),bq)*g(2)*b(1)
-               s(6,cc) = s(6,cc) + kab(4+4*(cc-1),bq)*g(2)*b(0)
-               s(7,cc) = s(7,cc) + kab(4+4*(cc-1),bq)*g(4)*b(2)
-               s(8,cc) = s(8,cc) + kab(4+4*(cc-1),bq)*g(4)*b(1)
-               s(9,cc) = s(9,cc) + kab(4+4*(cc-1),bq)*g(5)*b(1)
-               s(10,cc) = s(10,cc) + kab(4+4*(cc-1),bq)*g(4)*b(2)*zq
-               s(11,cc) = s(11,cc) + kab(3+4*(cc-1),bq)*g(6)*b(0)
-               s(12,cc) = s(12,cc) + kab(3+4*(cc-1),bq)*g(2)*b(1)*zq
-               s(13,cc) = s(13,cc) + kab(4+4*(cc-1),bq)*g(7)*b(1)
-               s(14,cc) = s(14,cc) + kab(4+4*(cc-1),bq)*g(8)*b(0)
-               s(15,cc) = s(15,cc) + kab(4+4*(cc-1),bq)*g(7)*b(1)*zq
-               s(16,cc) = s(16,cc) + kab(4+4*(cc-1),bq)*g(5)*b(1)*zq
-               s(17,cc) = s(17,cc) + kab(4+4*(cc-1),bq)*g(4)*b(2)*zq2
-               s(18,cc) = s(18,cc) + kab(1+4*(cc-1),bq)*b(1)
-               s(19,cc) = s(19,cc) + kab(2+4*(cc-1),bq)*g(2)*b(2)
-               s(20,cc) = s(20,cc) + kab(2+4*(cc-1),bq)*g(3)*b(1)
-               s(21,cc) = s(21,cc) + kab(2+4*(cc-1),bq)*g(2)*b(2)*zq
-               s(22,cc) = s(22,cc) + kab(3+4*(cc-1),bq)*g(2)*b(2)
-               s(23,cc) = s(23,cc) + kab(4+4*(cc-1),bq)*g(2)*b(1)
-               s(24,cc) = s(24,cc) + kab(4+4*(cc-1),bq)*g(4)*b(3)
-               s(25,cc) = s(25,cc) + kab(4+4*(cc-1),bq)*g(5)*b(2)
-               s(26,cc) = s(26,cc) + kab(4+4*(cc-1),bq)*g(4)*b(3)*zq
-               s(27,cc) = s(27,cc) + kab(3+4*(cc-1),bq)*g(6)*b(1)
-               s(28,cc) = s(28,cc) + kab(3+4*(cc-1),bq)*g(2)*b(2)*zq
-               s(29,cc) = s(29,cc) + kab(4+4*(cc-1),bq)*g(7)*b(2)
-               s(30,cc) = s(30,cc) + kab(4+4*(cc-1),bq)*g(8)*b(1)
-               s(31,cc) = s(31,cc) + kab(4+4*(cc-1),bq)*g(7)*b(2)*zq
-               s(32,cc) = s(32,cc) + kab(4+4*(cc-1),bq)*g(5)*b(2)*zq
-               s(33,cc) = s(33,cc) + kab(4+4*(cc-1),bq)*g(4)*b(3)*zq2
-               s(34,cc) = s(34,cc) + kab(1+4*(cc-1),bq)*b(1)*zq
-               s(35,cc) = s(35,cc) + kab(2+4*(cc-1),bq)*g(3)*b(1)*zq
-               s(36,cc) = s(36,cc) + kab(2+4*(cc-1),bq)*g(2)*b(2)*zq2
-               s(37,cc) = s(37,cc) + kab(4+4*(cc-1),bq)*g(2)*b(1)*zq
-               s(38,cc) = s(38,cc) + kab(3+4*(cc-1),bq)*g(6)*b(1)*zq
-               s(39,cc) = s(39,cc) + kab(3+4*(cc-1),bq)*g(2)*b(2)*zq2
-               s(40,cc) = s(40,cc) + kab(4+4*(cc-1),bq)*g(8)*b(1)*zq
-               s(41,cc) = s(41,cc) + kab(4+4*(cc-1),bq)*g(7)*b(2)*zq2
-               s(42,cc) = s(42,cc) + kab(4+4*(cc-1),bq)*g(5)*b(2)*zq2
-               s(43,cc) = s(43,cc) + kab(4+4*(cc-1),bq)*g(4)*b(3)*zq3
-               s(44,cc) = s(44,cc) + kab(1+4*(cc-1),bq)*b(2)
-               s(45,cc) = s(45,cc) + kab(2+4*(cc-1),bq)*g(2)*b(3)
-               s(46,cc) = s(46,cc) + kab(2+4*(cc-1),bq)*g(3)*b(2)
-               s(47,cc) = s(47,cc) + kab(2+4*(cc-1),bq)*g(2)*b(3)*zq
-               s(48,cc) = s(48,cc) + kab(3+4*(cc-1),bq)*g(2)*b(3)
-               s(49,cc) = s(49,cc) + kab(4+4*(cc-1),bq)*g(2)*b(2)
-               s(50,cc) = s(50,cc) + kab(4+4*(cc-1),bq)*g(4)*b(4)
-               s(51,cc) = s(51,cc) + kab(4+4*(cc-1),bq)*g(5)*b(3)
-               s(52,cc) = s(52,cc) + kab(4+4*(cc-1),bq)*g(4)*b(4)*zq
-               s(53,cc) = s(53,cc) + kab(3+4*(cc-1),bq)*g(6)*b(2)
-               s(54,cc) = s(54,cc) + kab(3+4*(cc-1),bq)*g(2)*b(3)*zq
-               s(55,cc) = s(55,cc) + kab(4+4*(cc-1),bq)*g(7)*b(3)
-               s(56,cc) = s(56,cc) + kab(4+4*(cc-1),bq)*g(8)*b(2)
-               s(57,cc) = s(57,cc) + kab(4+4*(cc-1),bq)*g(7)*b(3)*zq
-               s(58,cc) = s(58,cc) + kab(4+4*(cc-1),bq)*g(5)*b(3)*zq
-               s(59,cc) = s(59,cc) + kab(4+4*(cc-1),bq)*g(4)*b(4)*zq2
-               s(60,cc) = s(60,cc) + kab(1+4*(cc-1),bq)*b(2)*zq
-               s(61,cc) = s(61,cc) + kab(2+4*(cc-1),bq)*g(3)*b(2)*zq
-               s(62,cc) = s(62,cc) + kab(2+4*(cc-1),bq)*g(2)*b(3)*zq2
-               s(63,cc) = s(63,cc) + kab(4+4*(cc-1),bq)*g(2)*b(2)*zq
-               s(64,cc) = s(64,cc) + kab(3+4*(cc-1),bq)*g(6)*b(2)*zq
-               s(65,cc) = s(65,cc) + kab(3+4*(cc-1),bq)*g(2)*b(3)*zq2
-               s(66,cc) = s(66,cc) + kab(4+4*(cc-1),bq)*g(8)*b(2)*zq
-               s(67,cc) = s(67,cc) + kab(4+4*(cc-1),bq)*g(7)*b(3)*zq2
-               s(68,cc) = s(68,cc) + kab(4+4*(cc-1),bq)*g(5)*b(3)*zq2
-               s(69,cc) = s(69,cc) + kab(4+4*(cc-1),bq)*g(4)*b(4)*zq3
-               s(70,cc) = s(70,cc) + kab(1+4*(cc-1),bq)*b(2)*zq2
-               s(71,cc) = s(71,cc) + kab(2+4*(cc-1),bq)*g(3)*b(2)*zq2
-               s(72,cc) = s(72,cc) + kab(2+4*(cc-1),bq)*g(2)*b(3)*zq3
-               s(73,cc) = s(73,cc) + kab(4+4*(cc-1),bq)*g(2)*b(2)*zq2
-               s(74,cc) = s(74,cc) + kab(3+4*(cc-1),bq)*g(6)*b(2)*zq2
-               s(75,cc) = s(75,cc) + kab(3+4*(cc-1),bq)*g(2)*b(3)*zq3
-               s(76,cc) = s(76,cc) + kab(4+4*(cc-1),bq)*g(8)*b(2)*zq2
-               s(77,cc) = s(77,cc) + kab(4+4*(cc-1),bq)*g(7)*b(3)*zq3
-               s(78,cc) = s(78,cc) + kab(4+4*(cc-1),bq)*g(5)*b(3)*zq3
-               s(79,cc) = s(79,cc) + kab(4+4*(cc-1),bq)*g(4)*b(4)*zq4
-            end do
-         end do
-         if (.not. any) cycle
-         km(1) = 1.0_dp
-         km(2) = ax
-         km(3) = ax*ax
-         km(4) = yd
-         km(5) = iq*ax
-         km(6) = yd*ax
-         km(7) = iq*ax*ax
-         km(8) = iq
-         km(9) = yd*ax*ax
-         km(10) = iq*ax*ax*ax
-         km(11) = yc
-         km(12) = yc*ax
-         km(13) = yc*ax*ax
-         km(14) = yc*yd
-         km(15) = iq*yc*ax
-         km(16) = iq*yd*ax
-         km(17) = iq*iq*ax*ax
-         km(18) = iq*iq
-         km(19) = yc*yd*ax
-         km(20) = iq*yc*ax*ax
-         km(21) = iq*yc
-         km(22) = iq*yd*ax*ax
-         km(23) = iq*yd
-         km(24) = iq*iq*ax*ax*ax
-         km(25) = iq*iq*ax
-         km(26) = yc*yd*ax*ax
-         km(27) = iq*yc*ax*ax*ax
-         km(28) = iq*yd*ax*ax*ax
-         km(29) = iq*iq*ax*ax*ax*ax
+      do bq = 1, nbra
+         p = bp(bq,1); ip = bp(bq,2); za = bp(bq,3); zb = bp(bq,4)
          do cc = 1, ncb
-            t(1) = s(1,cc)
-            t(2) = km(2)*s(2,cc)
-            t(3) = s(2,cc)
-            t(4) = (s(3,cc) + s(4,cc))
-            t(5) = km(2)*s(5,cc)
-            t(6) = (s(6,cc) + s(8,cc)) + km(3)*s(7,cc)
-            t(7) = km(2)*s(7,cc)
-            t(8) = km(2)*(s(9,cc) + s(10,cc))
-            t(9) = s(5,cc)
-            t(10) = (s(6,cc) + s(8,cc))
-            t(11) = s(7,cc)
-            t(12) = (s(9,cc) + s(10,cc))
-            t(13) = (s(11,cc) + s(12,cc))
-            t(14) = km(2)*(s(10,cc) + s(13,cc))
-            t(15) = (s(10,cc) + s(13,cc))
-            t(16) = (s(6,cc) + s(8,cc) + s(14,cc) + s(15,cc) + s(16,cc) + s(17,cc))
-            t(17) = km(5)*s(18,cc)
-            t(18) = km(4)*s(1,cc)
-            t(19) = km(7)*s(19,cc) + km(8)*s(2,cc)
-            t(20) = km(6)*s(2,cc)
-            t(21) = km(5)*s(19,cc)
-            t(22) = km(4)*s(2,cc)
-            t(23) = km(5)*(s(20,cc) + s(21,cc))
-            t(24) = km(4)*(s(3,cc) + s(4,cc))
-            t(25) = km(7)*s(22,cc) + km(8)*s(5,cc)
-            t(26) = km(6)*s(5,cc)
-            t(27) = km(5)*(s(7,cc) + (1.0_dp/3.0_dp)*s(23,cc)) + (1.0_dp/3.0_dp)*km(10)*s(24,cc)
-            t(28) = km(4)*(s(6,cc) + s(8,cc)) + km(9)*s(7,cc)
-            t(29) = km(7)*s(24,cc) + km(8)*s(7,cc)
-            t(30) = km(6)*s(7,cc)
-            t(31) = km(7)*(s(25,cc) + s(26,cc)) + km(8)*(s(9,cc) + s(10,cc))
-            t(32) = km(6)*(s(9,cc) + s(10,cc))
-            t(33) = km(5)*s(22,cc)
-            t(34) = km(4)*s(5,cc)
-            t(35) = km(5)*(s(7,cc) + s(23,cc))
-            t(36) = km(5)*s(24,cc)
-            t(37) = km(4)*(s(6,cc) + s(8,cc))
-            t(38) = km(4)*s(7,cc)
-            t(39) = km(5)*(s(25,cc) + s(26,cc))
-            t(40) = km(4)*(s(9,cc) + s(10,cc))
-            t(41) = km(5)*(s(27,cc) + s(28,cc))
-            t(42) = km(4)*(s(11,cc) + s(12,cc))
-            t(43) = km(7)*(s(26,cc) + s(29,cc)) + km(8)*(s(10,cc) + s(13,cc))
-            t(44) = km(6)*(s(10,cc) + s(13,cc))
-            t(45) = km(5)*(s(26,cc) + s(29,cc))
-            t(46) = km(4)*(s(10,cc) + s(13,cc))
-            t(47) = km(5)*(s(7,cc) + s(23,cc) + s(30,cc) + s(31,cc) + s(32,cc) + s(33,cc))
-            t(48) = km(4)*(s(6,cc) + s(8,cc) + s(14,cc) + s(15,cc) + s(16,cc) + s(17,cc))
-            t(49) = km(8)*s(18,cc)
-            t(50) = km(8)*s(2,cc)
-            t(51) = km(8)*s(19,cc)
-            t(52) = km(8)*(s(20,cc) + s(21,cc))
-            t(53) = km(7)*s(24,cc) + km(8)*(s(7,cc) + s(23,cc))
-            t(54) = km(5)*s(7,cc)
-            t(55) = km(8)*s(5,cc)
-            t(56) = km(8)*s(22,cc)
-            t(57) = km(8)*(s(7,cc) + (1.0_dp/3.0_dp)*s(23,cc))
-            t(58) = km(8)*s(24,cc)
-            t(59) = km(8)*(s(9,cc) + s(10,cc))
-            t(60) = km(8)*(s(25,cc) + s(26,cc))
-            t(61) = km(8)*(s(27,cc) + s(28,cc))
-            t(62) = km(8)*(s(10,cc) + s(13,cc))
-            t(63) = km(8)*(s(26,cc) + s(29,cc))
-            t(64) = km(8)*(s(7,cc) + s(23,cc) + s(30,cc) + s(31,cc) + s(32,cc) + s(33,cc))
-            t(65) = km(8)*s(34,cc)
-            t(66) = km(5)*s(21,cc)
-            t(67) = km(8)*s(21,cc)
-            t(68) = km(8)*(s(2,cc) + s(35,cc) + s(36,cc))
-            t(69) = km(5)*s(28,cc)
-            t(70) = km(7)*s(26,cc) + km(8)*(s(10,cc) + s(37,cc))
-            t(71) = km(5)*s(26,cc)
-            t(72) = km(5)*(s(7,cc) + s(32,cc) + s(33,cc))
-            t(73) = km(8)*s(28,cc)
-            t(74) = km(8)*(s(10,cc) + s(37,cc))
-            t(75) = km(8)*s(26,cc)
-            t(76) = km(8)*(s(7,cc) + s(32,cc) + s(33,cc))
-            t(77) = km(8)*(s(5,cc) + s(38,cc) + s(39,cc))
-            t(78) = km(5)*(s(7,cc) + s(31,cc) + s(33,cc))
-            t(79) = km(8)*(s(7,cc) + s(31,cc) + s(33,cc))
-            t(80) = km(8)*(s(9,cc) + 3.0_dp*s(10,cc) + s(13,cc) + s(37,cc) + s(40,cc) + s(41,cc) + &
-               s(42,cc) + s(43,cc))
-            t(81) = km(5)*s(18,cc)
-            t(82) = km(11)*s(1,cc)
-            t(83) = km(7)*s(19,cc) + km(8)*s(2,cc)
-            t(84) = km(12)*s(2,cc)
-            t(85) = km(5)*s(19,cc)
-            t(86) = km(11)*s(2,cc)
-            t(87) = km(5)*(s(20,cc) + s(21,cc))
-            t(88) = km(11)*(s(3,cc) + s(4,cc))
-            t(89) = km(7)*s(22,cc) + km(8)*s(5,cc)
-            t(90) = km(12)*s(5,cc)
-            t(91) = km(5)*(s(7,cc) + (1.0_dp/3.0_dp)*s(23,cc)) + (1.0_dp/3.0_dp)*km(10)*s(24,cc)
-            t(92) = km(11)*(s(6,cc) + s(8,cc)) + km(13)*s(7,cc)
-            t(93) = km(7)*s(24,cc) + km(8)*s(7,cc)
-            t(94) = km(12)*s(7,cc)
-            t(95) = km(7)*(s(25,cc) + s(26,cc)) + km(8)*(s(9,cc) + s(10,cc))
-            t(96) = km(12)*(s(9,cc) + s(10,cc))
-            t(97) = km(5)*s(22,cc)
-            t(98) = km(11)*s(5,cc)
-            t(99) = km(5)*(s(7,cc) + s(23,cc))
-            t(100) = km(5)*s(24,cc)
-            t(101) = km(11)*(s(6,cc) + s(8,cc))
-            t(102) = km(11)*s(7,cc)
-            t(103) = km(5)*(s(25,cc) + s(26,cc))
-            t(104) = km(11)*(s(9,cc) + s(10,cc))
-            t(105) = km(5)*(s(27,cc) + s(28,cc))
-            t(106) = km(11)*(s(11,cc) + s(12,cc))
-            t(107) = km(7)*(s(26,cc) + s(29,cc)) + km(8)*(s(10,cc) + s(13,cc))
-            t(108) = km(12)*(s(10,cc) + s(13,cc))
-            t(109) = km(5)*(s(26,cc) + s(29,cc))
-            t(110) = km(11)*(s(10,cc) + s(13,cc))
-            t(111) = km(5)*(s(7,cc) + s(23,cc) + s(30,cc) + s(31,cc) + s(32,cc) + s(33,cc))
-            t(112) = km(11)*(s(6,cc) + s(8,cc) + s(14,cc) + s(15,cc) + s(16,cc) + s(17,cc))
-            t(113) = km(8)*s(1,cc) + km(17)*s(44,cc) + km(18)*s(18,cc)
-            t(114) = km(15)*s(18,cc) - km(16)*s(18,cc)
-            t(115) = km(14)*s(1,cc)
-            t(116) = km(5)*s(2,cc) + km(24)*s(45,cc) + 3.0_dp*km(25)*s(19,cc)
-            t(117) = km(20)*s(19,cc) + km(21)*s(2,cc) - km(22)*s(19,cc) - km(23)*s(2,cc)
-            t(118) = km(19)*s(2,cc)
-            t(119) = km(8)*s(2,cc) + km(17)*s(45,cc) + km(18)*s(19,cc)
-            t(120) = km(15)*s(19,cc) - km(16)*s(19,cc)
-            t(121) = km(14)*s(2,cc)
-            t(122) = km(8)*(s(3,cc) + s(4,cc)) + km(17)*(s(46,cc) + s(47,cc)) + km(18)*(s(20,cc) + &
-               s(21,cc))
-            t(123) = km(15)*(s(20,cc) + s(21,cc)) + km(16)*(-s(20,cc) - s(21,cc))
-            t(124) = km(14)*(s(3,cc) + s(4,cc))
-            t(125) = km(5)*s(5,cc) + km(24)*s(48,cc) + 3.0_dp*km(25)*s(22,cc)
-            t(126) = km(20)*s(22,cc) + km(21)*s(5,cc) - km(22)*s(22,cc) - km(23)*s(5,cc)
-            t(127) = km(19)*s(5,cc)
-            t(128) = km(7)*s(7,cc) + km(8)*(s(6,cc) + s(8,cc)) + km(17)*(6.0_dp*s(24,cc) + &
-               s(49,cc)) + km(18)*(3.0_dp*s(7,cc) + s(23,cc)) + km(29)*s(50,cc)
-            t(129) = km(15)*(s(7,cc) + (1.0_dp/3.0_dp)*s(23,cc)) + km(16)*(-s(7,cc) + &
-               (-1.0_dp/3.0_dp)*s(23,cc)) + (1.0_dp/3.0_dp)*km(27)*s(24,cc) + &
-               (-1.0_dp/3.0_dp)*km(28)*s(24,cc)
-            t(130) = km(14)*(s(6,cc) + s(8,cc)) + km(26)*s(7,cc)
-            t(131) = km(5)*s(7,cc) + km(24)*s(50,cc) + 3.0_dp*km(25)*s(24,cc)
-            t(132) = km(20)*s(24,cc) + km(21)*s(7,cc) - km(22)*s(24,cc) - km(23)*s(7,cc)
-            t(133) = km(19)*s(7,cc)
-            t(134) = km(5)*(s(9,cc) + s(10,cc)) + km(24)*(s(51,cc) + s(52,cc)) + &
-               km(25)*(3.0_dp*s(25,cc) + 3.0_dp*s(26,cc))
-            t(135) = km(20)*(s(25,cc) + s(26,cc)) + km(21)*(s(9,cc) + s(10,cc)) + km(22)*(-s(25,cc) &
-               - s(26,cc)) + km(23)*(-s(9,cc) - s(10,cc))
-            t(136) = km(19)*(s(9,cc) + s(10,cc))
-            t(137) = km(8)*s(5,cc) + km(17)*s(48,cc) + km(18)*s(22,cc)
-            t(138) = km(15)*s(22,cc) - km(16)*s(22,cc)
-            t(139) = km(14)*s(5,cc)
-            t(140) = km(8)*(s(6,cc) + s(8,cc)) + km(17)*(s(24,cc) + s(49,cc)) + km(18)*(s(7,cc) + &
-               s(23,cc))
-            t(141) = km(8)*s(7,cc) + km(17)*s(50,cc) + km(18)*s(24,cc)
-            t(142) = km(15)*(s(7,cc) + s(23,cc)) + km(16)*(-s(7,cc) - s(23,cc))
-            t(143) = km(15)*s(24,cc) - km(16)*s(24,cc)
-            t(144) = km(14)*(s(6,cc) + s(8,cc))
-            t(145) = km(14)*s(7,cc)
-            t(146) = km(8)*(s(9,cc) + s(10,cc)) + km(17)*(s(51,cc) + s(52,cc)) + km(18)*(s(25,cc) + &
-               s(26,cc))
-            t(147) = km(15)*(s(25,cc) + s(26,cc)) + km(16)*(-s(25,cc) - s(26,cc))
-            t(148) = km(14)*(s(9,cc) + s(10,cc))
-            t(149) = km(8)*(s(11,cc) + s(12,cc)) + km(17)*(s(53,cc) + s(54,cc)) + km(18)*(s(27,cc) &
-               + s(28,cc))
-            t(150) = km(15)*(s(27,cc) + s(28,cc)) + km(16)*(-s(27,cc) - s(28,cc))
-            t(151) = km(14)*(s(11,cc) + s(12,cc))
-            t(152) = km(5)*(s(10,cc) + s(13,cc)) + km(24)*(s(52,cc) + s(55,cc)) + &
-               km(25)*(3.0_dp*s(26,cc) + 3.0_dp*s(29,cc))
-            t(153) = km(20)*(s(26,cc) + s(29,cc)) + km(21)*(s(10,cc) + s(13,cc)) + &
-               km(22)*(-s(26,cc) - s(29,cc)) + km(23)*(-s(10,cc) - s(13,cc))
-            t(154) = km(19)*(s(10,cc) + s(13,cc))
-            t(155) = km(8)*(s(10,cc) + s(13,cc)) + km(17)*(s(52,cc) + s(55,cc)) + km(18)*(s(26,cc) &
-               + s(29,cc))
-            t(156) = km(15)*(s(26,cc) + s(29,cc)) + km(16)*(-s(26,cc) - s(29,cc))
-            t(157) = km(14)*(s(10,cc) + s(13,cc))
-            t(158) = km(8)*(s(6,cc) + s(8,cc) + s(14,cc) + s(15,cc) + s(16,cc) + s(17,cc)) + &
-               km(17)*(s(24,cc) + s(49,cc) + s(56,cc) + s(57,cc) + s(58,cc) + s(59,cc)) + &
-               km(18)*(s(7,cc) + s(23,cc) + s(30,cc) + s(31,cc) + s(32,cc) + s(33,cc))
-            t(159) = km(15)*(s(7,cc) + s(23,cc) + s(30,cc) + s(31,cc) + s(32,cc) + s(33,cc)) + &
-               km(16)*(-s(7,cc) - s(23,cc) - s(30,cc) - s(31,cc) - s(32,cc) - s(33,cc))
-            t(160) = km(14)*(s(6,cc) + s(8,cc) + s(14,cc) + s(15,cc) + s(16,cc) + s(17,cc))
-            t(161) = km(25)*s(44,cc)
-            t(162) = km(21)*s(18,cc)
-            t(163) = km(17)*s(45,cc) + km(18)*s(19,cc)
-            t(164) = km(15)*s(19,cc)
-            t(165) = km(25)*s(19,cc)
-            t(166) = km(25)*s(45,cc)
-            t(167) = km(21)*s(2,cc)
-            t(168) = km(21)*s(19,cc)
-            t(169) = km(25)*(s(46,cc) + s(47,cc))
-            t(170) = km(21)*(s(20,cc) + s(21,cc))
-            t(171) = km(17)*s(48,cc) + km(18)*s(22,cc)
-            t(172) = km(15)*s(22,cc)
-            t(173) = km(24)*s(50,cc) + km(25)*(3.0_dp*s(24,cc) + s(49,cc))
-            t(174) = km(20)*s(24,cc) + km(21)*(s(7,cc) + s(23,cc))
-            t(175) = km(17)*s(24,cc) + km(18)*s(7,cc)
-            t(176) = km(17)*s(50,cc) + km(18)*s(24,cc)
-            t(177) = km(15)*s(7,cc)
-            t(178) = km(15)*s(24,cc)
-            t(179) = km(17)*(s(51,cc) + s(52,cc)) + km(18)*(s(25,cc) + s(26,cc))
-            t(180) = km(15)*(s(25,cc) + s(26,cc))
-            t(181) = km(25)*s(22,cc)
-            t(182) = km(25)*s(48,cc)
-            t(183) = km(21)*s(5,cc)
-            t(184) = km(21)*s(22,cc)
-            t(185) = km(25)*(s(24,cc) + (1.0_dp/3.0_dp)*s(49,cc))
-            t(186) = km(21)*(s(7,cc) + (1.0_dp/3.0_dp)*s(23,cc))
-            t(187) = km(25)*s(50,cc)
-            t(188) = km(21)*s(24,cc)
-            t(189) = km(25)*(s(25,cc) + s(26,cc))
-            t(190) = km(25)*(s(51,cc) + s(52,cc))
-            t(191) = km(21)*(s(9,cc) + s(10,cc))
-            t(192) = km(21)*(s(25,cc) + s(26,cc))
-            t(193) = km(25)*(s(53,cc) + s(54,cc))
-            t(194) = km(21)*(s(27,cc) + s(28,cc))
-            t(195) = km(17)*(s(52,cc) + s(55,cc)) + km(18)*(s(26,cc) + s(29,cc))
-            t(196) = km(15)*(s(26,cc) + s(29,cc))
-            t(197) = km(25)*(s(26,cc) + s(29,cc))
-            t(198) = km(25)*(s(52,cc) + s(55,cc))
-            t(199) = km(21)*(s(10,cc) + s(13,cc))
-            t(200) = km(21)*(s(26,cc) + s(29,cc))
-            t(201) = km(25)*(s(24,cc) + s(49,cc) + s(56,cc) + s(57,cc) + s(58,cc) + s(59,cc))
-            t(202) = km(21)*(s(7,cc) + s(23,cc) + s(30,cc) + s(31,cc) + s(32,cc) + s(33,cc))
-            t(203) = km(25)*s(60,cc)
-            t(204) = km(21)*s(34,cc)
-            t(205) = km(16)*s(18,cc)
-            t(206) = km(17)*s(47,cc) + km(18)*s(21,cc)
-            t(207) = km(15)*s(21,cc)
-            t(208) = km(22)*s(19,cc) + km(23)*s(2,cc)
-            t(209) = km(25)*s(47,cc)
-            t(210) = km(21)*s(21,cc)
-            t(211) = km(16)*s(19,cc)
-            t(212) = km(25)*(s(19,cc) + s(61,cc) + s(62,cc))
-            t(213) = km(21)*(s(2,cc) + s(35,cc) + s(36,cc))
-            t(214) = km(16)*(s(20,cc) + s(21,cc))
-            t(215) = km(17)*s(54,cc) + km(18)*s(28,cc)
-            t(216) = km(15)*s(28,cc)
-            t(217) = km(22)*s(22,cc) + km(23)*s(5,cc)
-            t(218) = km(24)*s(52,cc) + km(25)*(3.0_dp*s(26,cc) + s(63,cc))
-            t(219) = km(20)*s(26,cc) + km(21)*(s(10,cc) + s(37,cc))
-            t(220) = km(16)*(s(7,cc) + (1.0_dp/3.0_dp)*s(23,cc)) + (1.0_dp/3.0_dp)*km(28)*s(24,cc)
-            t(221) = km(17)*s(52,cc) + km(18)*s(26,cc)
-            t(222) = km(15)*s(26,cc)
-            t(223) = km(22)*s(24,cc) + km(23)*s(7,cc)
-            t(224) = km(17)*(s(24,cc) + s(58,cc) + s(59,cc)) + km(18)*(s(7,cc) + s(32,cc) + &
-               s(33,cc))
-            t(225) = km(15)*(s(7,cc) + s(32,cc) + s(33,cc))
-            t(226) = km(22)*(s(25,cc) + s(26,cc)) + km(23)*(s(9,cc) + s(10,cc))
-            t(227) = km(25)*s(54,cc)
-            t(228) = km(21)*s(28,cc)
-            t(229) = km(16)*s(22,cc)
-            t(230) = km(25)*(s(26,cc) + s(63,cc))
-            t(231) = km(25)*s(52,cc)
-            t(232) = km(21)*(s(10,cc) + s(37,cc))
-            t(233) = km(21)*s(26,cc)
-            t(234) = km(16)*(s(7,cc) + s(23,cc))
-            t(235) = km(16)*s(24,cc)
-            t(236) = km(25)*(s(24,cc) + s(58,cc) + s(59,cc))
-            t(237) = km(21)*(s(7,cc) + s(32,cc) + s(33,cc))
-            t(238) = km(16)*(s(25,cc) + s(26,cc))
-            t(239) = km(25)*(s(22,cc) + s(64,cc) + s(65,cc))
-            t(240) = km(21)*(s(5,cc) + s(38,cc) + s(39,cc))
-            t(241) = km(16)*(s(27,cc) + s(28,cc))
-            t(242) = km(17)*(s(24,cc) + s(57,cc) + s(59,cc)) + km(18)*(s(7,cc) + s(31,cc) + &
-               s(33,cc))
-            t(243) = km(15)*(s(7,cc) + s(31,cc) + s(33,cc))
-            t(244) = km(22)*(s(26,cc) + s(29,cc)) + km(23)*(s(10,cc) + s(13,cc))
-            t(245) = km(25)*(s(24,cc) + s(57,cc) + s(59,cc))
-            t(246) = km(21)*(s(7,cc) + s(31,cc) + s(33,cc))
-            t(247) = km(16)*(s(26,cc) + s(29,cc))
-            t(248) = km(25)*(s(25,cc) + 3.0_dp*s(26,cc) + s(29,cc) + s(63,cc) + s(66,cc) + s(67,cc) &
-               + s(68,cc) + s(69,cc))
-            t(249) = km(21)*(s(9,cc) + 3.0_dp*s(10,cc) + s(13,cc) + s(37,cc) + s(40,cc) + s(41,cc) &
-               + s(42,cc) + s(43,cc))
-            t(250) = km(16)*(s(7,cc) + s(23,cc) + s(30,cc) + s(31,cc) + s(32,cc) + s(33,cc))
-            t(251) = km(8)*s(18,cc)
-            t(252) = km(8)*s(2,cc)
-            t(253) = km(8)*s(19,cc)
-            t(254) = km(8)*(s(20,cc) + s(21,cc))
-            t(255) = km(7)*s(24,cc) + km(8)*(s(7,cc) + s(23,cc))
-            t(256) = km(5)*s(7,cc)
-            t(257) = km(8)*s(5,cc)
-            t(258) = km(8)*s(22,cc)
-            t(259) = km(8)*(s(7,cc) + (1.0_dp/3.0_dp)*s(23,cc))
-            t(260) = km(8)*s(24,cc)
-            t(261) = km(8)*(s(9,cc) + s(10,cc))
-            t(262) = km(8)*(s(25,cc) + s(26,cc))
-            t(263) = km(8)*(s(27,cc) + s(28,cc))
-            t(264) = km(8)*(s(10,cc) + s(13,cc))
-            t(265) = km(8)*(s(26,cc) + s(29,cc))
-            t(266) = km(8)*(s(7,cc) + s(23,cc) + s(30,cc) + s(31,cc) + s(32,cc) + s(33,cc))
-            t(267) = km(23)*s(18,cc)
-            t(268) = km(23)*s(2,cc)
-            t(269) = km(23)*s(19,cc)
-            t(270) = km(23)*(s(20,cc) + s(21,cc))
-            t(271) = km(22)*s(24,cc) + km(23)*(s(7,cc) + s(23,cc))
-            t(272) = km(16)*s(7,cc)
-            t(273) = km(23)*s(5,cc)
-            t(274) = km(23)*s(22,cc)
-            t(275) = km(23)*(s(7,cc) + (1.0_dp/3.0_dp)*s(23,cc))
-            t(276) = km(23)*s(24,cc)
-            t(277) = km(23)*(s(9,cc) + s(10,cc))
-            t(278) = km(23)*(s(25,cc) + s(26,cc))
-            t(279) = km(23)*(s(27,cc) + s(28,cc))
-            t(280) = km(23)*(s(10,cc) + s(13,cc))
-            t(281) = km(23)*(s(26,cc) + s(29,cc))
-            t(282) = km(23)*(s(7,cc) + s(23,cc) + s(30,cc) + s(31,cc) + s(32,cc) + s(33,cc))
-            t(283) = km(8)*s(1,cc) + km(18)*s(18,cc)
-            t(284) = km(18)*s(44,cc)
-            t(285) = km(5)*s(2,cc) + km(25)*s(19,cc)
-            t(286) = km(8)*s(2,cc) + 3.0_dp*km(18)*s(19,cc)
-            t(287) = km(18)*s(45,cc)
-            t(288) = km(8)*(s(3,cc) + s(4,cc)) + km(18)*(s(20,cc) + s(21,cc))
-            t(289) = km(18)*(s(46,cc) + s(47,cc))
-            t(290) = km(5)*s(5,cc) + km(25)*s(22,cc)
-            t(291) = km(7)*s(7,cc) + km(8)*(s(6,cc) + s(8,cc)) + km(17)*s(24,cc) + km(18)*(s(7,cc) &
-               + s(23,cc))
-            t(292) = km(17)*s(50,cc) + km(18)*(s(24,cc) + s(49,cc))
-            t(293) = km(5)*s(7,cc) + 3.0_dp*km(25)*s(24,cc)
-            t(294) = km(5)*(s(9,cc) + s(10,cc)) + km(25)*(s(25,cc) + s(26,cc))
-            t(295) = km(8)*s(5,cc) + 3.0_dp*km(18)*s(22,cc)
-            t(296) = km(18)*s(48,cc)
-            t(297) = km(8)*(s(6,cc) + s(8,cc)) + km(18)*(3.0_dp*s(7,cc) + s(23,cc))
-            t(298) = km(8)*s(7,cc) + km(18)*(6.0_dp*s(24,cc) + s(49,cc))
-            t(299) = km(18)*s(50,cc)
-            t(300) = km(8)*(s(9,cc) + s(10,cc)) + km(18)*(3.0_dp*s(25,cc) + 3.0_dp*s(26,cc))
-            t(301) = km(18)*(s(51,cc) + s(52,cc))
-            t(302) = km(8)*(s(11,cc) + s(12,cc)) + km(18)*(s(27,cc) + s(28,cc))
-            t(303) = km(18)*(s(53,cc) + s(54,cc))
-            t(304) = km(5)*(s(10,cc) + s(13,cc)) + km(25)*(s(26,cc) + s(29,cc))
-            t(305) = km(8)*(s(10,cc) + s(13,cc)) + km(18)*(3.0_dp*s(26,cc) + 3.0_dp*s(29,cc))
-            t(306) = km(18)*(s(52,cc) + s(55,cc))
-            t(307) = km(8)*(s(6,cc) + s(8,cc) + s(14,cc) + s(15,cc) + s(16,cc) + s(17,cc)) + &
-               km(18)*(s(7,cc) + s(23,cc) + s(30,cc) + s(31,cc) + s(32,cc) + s(33,cc))
-            t(308) = km(18)*(s(24,cc) + s(49,cc) + s(56,cc) + s(57,cc) + s(58,cc) + s(59,cc))
-            t(309) = km(18)*s(60,cc)
-            t(310) = km(18)*s(21,cc)
-            t(311) = km(18)*s(47,cc)
-            t(312) = km(18)*(s(19,cc) + s(61,cc) + s(62,cc))
-            t(313) = km(17)*s(52,cc) + km(18)*(s(26,cc) + s(63,cc))
-            t(314) = km(25)*s(26,cc)
-            t(315) = km(18)*s(28,cc)
-            t(316) = km(18)*s(54,cc)
-            t(317) = km(18)*(s(26,cc) + (1.0_dp/3.0_dp)*s(63,cc))
-            t(318) = km(18)*s(52,cc)
-            t(319) = km(18)*(s(7,cc) + s(32,cc) + s(33,cc))
-            t(320) = km(18)*(s(24,cc) + s(58,cc) + s(59,cc))
-            t(321) = km(18)*(s(22,cc) + s(64,cc) + s(65,cc))
-            t(322) = km(18)*(s(7,cc) + s(31,cc) + s(33,cc))
-            t(323) = km(18)*(s(24,cc) + s(57,cc) + s(59,cc))
-            t(324) = km(18)*(s(25,cc) + 3.0_dp*s(26,cc) + s(29,cc) + s(63,cc) + s(66,cc) + s(67,cc) &
-               + s(68,cc) + s(69,cc))
-            t(325) = km(8)*s(34,cc)
-            t(326) = km(5)*s(21,cc)
-            t(327) = km(8)*s(21,cc)
-            t(328) = km(8)*(s(2,cc) + s(35,cc) + s(36,cc))
-            t(329) = km(5)*s(28,cc)
-            t(330) = km(7)*s(26,cc) + km(8)*(s(10,cc) + s(37,cc))
-            t(331) = km(5)*s(26,cc)
-            t(332) = km(5)*(s(7,cc) + s(32,cc) + s(33,cc))
-            t(333) = km(8)*s(28,cc)
-            t(334) = km(8)*(s(10,cc) + s(37,cc))
-            t(335) = km(8)*s(26,cc)
-            t(336) = km(8)*(s(7,cc) + s(32,cc) + s(33,cc))
-            t(337) = km(8)*(s(5,cc) + s(38,cc) + s(39,cc))
-            t(338) = km(5)*(s(7,cc) + s(31,cc) + s(33,cc))
-            t(339) = km(8)*(s(7,cc) + s(31,cc) + s(33,cc))
-            t(340) = km(8)*(s(9,cc) + 3.0_dp*s(10,cc) + s(13,cc) + s(37,cc) + s(40,cc) + s(41,cc) + &
-               s(42,cc) + s(43,cc))
-            t(341) = km(23)*s(34,cc)
-            t(342) = km(15)*s(18,cc)
-            t(343) = km(16)*s(21,cc)
-            t(344) = km(20)*s(19,cc) + km(21)*s(2,cc)
-            t(345) = km(23)*s(21,cc)
-            t(346) = km(23)*(s(2,cc) + s(35,cc) + s(36,cc))
-            t(347) = km(15)*(s(20,cc) + s(21,cc))
-            t(348) = km(16)*s(28,cc)
-            t(349) = km(20)*s(22,cc) + km(21)*s(5,cc)
-            t(350) = km(22)*s(26,cc) + km(23)*(s(10,cc) + s(37,cc))
-            t(351) = km(15)*(s(7,cc) + (1.0_dp/3.0_dp)*s(23,cc)) + (1.0_dp/3.0_dp)*km(27)*s(24,cc)
-            t(352) = km(16)*s(26,cc)
-            t(353) = km(20)*s(24,cc) + km(21)*s(7,cc)
-            t(354) = km(16)*(s(7,cc) + s(32,cc) + s(33,cc))
-            t(355) = km(20)*(s(25,cc) + s(26,cc)) + km(21)*(s(9,cc) + s(10,cc))
-            t(356) = km(23)*s(28,cc)
-            t(357) = km(23)*(s(10,cc) + s(37,cc))
-            t(358) = km(23)*s(26,cc)
-            t(359) = km(15)*(s(7,cc) + s(23,cc))
-            t(360) = km(23)*(s(7,cc) + s(32,cc) + s(33,cc))
-            t(361) = km(23)*(s(5,cc) + s(38,cc) + s(39,cc))
-            t(362) = km(15)*(s(27,cc) + s(28,cc))
-            t(363) = km(16)*(s(7,cc) + s(31,cc) + s(33,cc))
-            t(364) = km(20)*(s(26,cc) + s(29,cc)) + km(21)*(s(10,cc) + s(13,cc))
-            t(365) = km(23)*(s(7,cc) + s(31,cc) + s(33,cc))
-            t(366) = km(23)*(s(9,cc) + 3.0_dp*s(10,cc) + s(13,cc) + s(37,cc) + s(40,cc) + s(41,cc) &
-               + s(42,cc) + s(43,cc))
-            t(367) = km(15)*(s(7,cc) + s(23,cc) + s(30,cc) + s(31,cc) + s(32,cc) + s(33,cc))
-            t(368) = km(8)*s(1,cc) + km(18)*(s(18,cc) + s(70,cc))
-            t(369) = km(21)*s(34,cc) - km(23)*s(34,cc)
-            t(370) = km(5)*s(2,cc) + km(25)*(s(19,cc) + s(62,cc))
-            t(371) = km(15)*s(21,cc) - km(16)*s(21,cc)
-            t(372) = km(8)*s(2,cc) + km(18)*(s(19,cc) + s(62,cc))
-            t(373) = km(21)*s(21,cc) - km(23)*s(21,cc)
-            t(374) = km(8)*(s(3,cc) + s(4,cc)) + km(18)*(s(20,cc) + 3.0_dp*s(21,cc) + s(71,cc) + &
-               s(72,cc))
-            t(375) = km(21)*(s(2,cc) + s(35,cc) + s(36,cc)) + km(23)*(-s(2,cc) - s(35,cc) - &
-               s(36,cc))
-            t(376) = km(5)*s(5,cc) + km(25)*(s(22,cc) + s(65,cc))
-            t(377) = km(15)*s(28,cc) - km(16)*s(28,cc)
-            t(378) = km(7)*s(7,cc) + km(8)*(s(6,cc) + s(8,cc)) + km(17)*(s(24,cc) + s(59,cc)) + &
-               km(18)*(s(7,cc) + s(23,cc) + s(33,cc) + s(73,cc))
-            t(379) = km(20)*s(26,cc) + km(21)*(s(10,cc) + s(37,cc)) - km(22)*s(26,cc) + &
-               km(23)*(-s(10,cc) - s(37,cc))
-            t(380) = km(5)*s(7,cc) + km(25)*(s(24,cc) + s(59,cc))
-            t(381) = km(15)*s(26,cc) - km(16)*s(26,cc)
-            t(382) = km(5)*(s(9,cc) + s(10,cc)) + km(25)*(s(25,cc) + 3.0_dp*s(26,cc) + s(68,cc) + &
-               s(69,cc))
-            t(383) = km(15)*(s(7,cc) + s(32,cc) + s(33,cc)) + km(16)*(-s(7,cc) - s(32,cc) - &
-               s(33,cc))
-            t(384) = km(8)*s(5,cc) + km(18)*(s(22,cc) + s(65,cc))
-            t(385) = km(21)*s(28,cc) - km(23)*s(28,cc)
-            t(386) = km(8)*(s(6,cc) + s(8,cc)) + km(18)*(s(7,cc) + s(23,cc) + s(33,cc) + s(73,cc))
-            t(387) = km(8)*s(7,cc) + km(18)*(s(24,cc) + s(59,cc))
-            t(388) = km(21)*(s(10,cc) + s(37,cc)) + km(23)*(-s(10,cc) - s(37,cc))
-            t(389) = km(21)*s(26,cc) - km(23)*s(26,cc)
-            t(390) = km(8)*(s(9,cc) + s(10,cc)) + km(18)*(s(25,cc) + 3.0_dp*s(26,cc) + s(68,cc) + &
-               s(69,cc))
-            t(391) = km(21)*(s(7,cc) + s(32,cc) + s(33,cc)) + km(23)*(-s(7,cc) - s(32,cc) - &
-               s(33,cc))
-            t(392) = km(8)*(s(11,cc) + s(12,cc)) + km(18)*(s(27,cc) + 3.0_dp*s(28,cc) + s(74,cc) + &
-               s(75,cc))
-            t(393) = km(21)*(s(5,cc) + s(38,cc) + s(39,cc)) + km(23)*(-s(5,cc) - s(38,cc) - &
-               s(39,cc))
-            t(394) = km(5)*(s(10,cc) + s(13,cc)) + km(25)*(3.0_dp*s(26,cc) + s(29,cc) + s(67,cc) + &
-               s(69,cc))
-            t(395) = km(15)*(s(7,cc) + s(31,cc) + s(33,cc)) + km(16)*(-s(7,cc) - s(31,cc) - &
-               s(33,cc))
-            t(396) = km(8)*(s(10,cc) + s(13,cc)) + km(18)*(3.0_dp*s(26,cc) + s(29,cc) + s(67,cc) + &
-               s(69,cc))
-            t(397) = km(21)*(s(7,cc) + s(31,cc) + s(33,cc)) + km(23)*(-s(7,cc) - s(31,cc) - &
-               s(33,cc))
-            t(398) = km(8)*(s(6,cc) + s(8,cc) + s(14,cc) + s(15,cc) + s(16,cc) + s(17,cc)) + &
-               km(18)*(3.0_dp*s(7,cc) + s(23,cc) + s(30,cc) + 3.0_dp*s(31,cc) + 3.0_dp*s(32,cc) + &
-               6.0_dp*s(33,cc) + s(73,cc) + s(76,cc) + s(77,cc) + s(78,cc) + s(79,cc))
-            t(399) = km(21)*(s(9,cc) + 3.0_dp*s(10,cc) + s(13,cc) + s(37,cc) + s(40,cc) + s(41,cc) &
-               + s(42,cc) + s(43,cc)) + km(23)*(-s(9,cc) + (-3.0_dp)*s(10,cc) - s(13,cc) - s(37,cc) &
-               - s(40,cc) - s(41,cc) - s(42,cc) - s(43,cc))
-            do ck = 1, nck
-               r(1:16,cc,ck) = r(1:16,cc,ck) + kcd(1+4*(ck-1),kq)*t(1:16)
-               r(17:80,cc,ck) = r(17:80,cc,ck) + kcd(2+4*(ck-1),kq)*t(17:80)
-               r(81:112,cc,ck) = r(81:112,cc,ck) + kcd(3+4*(ck-1),kq)*t(81:112)
-               r(251:266,cc,ck) = r(251:266,cc,ck) + kcd(3+4*(ck-1),kq)*t(251:266)
-               r(325:340,cc,ck) = r(325:340,cc,ck) + kcd(3+4*(ck-1),kq)*t(325:340)
-               r(113:250,cc,ck) = r(113:250,cc,ck) + kcd(4+4*(ck-1),kq)*t(113:250)
-               r(267:324,cc,ck) = r(267:324,cc,ck) + kcd(4+4*(ck-1),kq)*t(267:324)
-               r(341:399,cc,ck) = r(341:399,cc,ck) + kcd(4+4*(ck-1),kq)*t(341:399)
-            end do
+            gk(1,cc,bq) = kab(bq,1,cc)
+            gk(2,cc,bq) = kab(bq,2,cc)*ip
+            gk(3,cc,bq) = kab(bq,2,cc)*za
+            gk(4,cc,bq) = kab(bq,3,cc)*ip
+            gk(5,cc,bq) = kab(bq,4,cc)*ip
+            gk(6,cc,bq) = kab(bq,4,cc)*ip*ip
+            gk(7,cc,bq) = kab(bq,4,cc)*ip*za
+            gk(8,cc,bq) = kab(bq,3,cc)*zb
+            gk(9,cc,bq) = kab(bq,4,cc)*ip*zb
+            gk(10,cc,bq) = kab(bq,4,cc)*za*zb
          end do
       end do
-      res = 0.0_dp
+      first = .true.
+      ut = 0.0_dp
+      do kb = 1, nkb
+         hit = .false.
+         s = 0.0_dp
+         !$omp simd
+         do i = 1, VL
+            r2(i) = kp(i,kb,5)*kp(i,kb,5) + cy*cy
+         end do
+         do bq = 1, nbra
+            if (bp(bq,5) + emin(kb) > cutoff) cycle
+            hit = .true.
+            p = bp(bq,1); za = bp(bq,3)
+            !$omp simd private(x)
+            do i = 1, VL
+               x = 1.0_dp/(p + kp(i,kb,1))
+               zq(i) = za - kp(i,kb,6)
+               m2a(i) = p*kp(i,kb,1)*x
+               tt(i) = m2a(i)*(r2(i) + zq(i)*zq(i))
+               m2a(i) = -2.0_dp*m2a(i)
+               w(i) = sqrt(x)
+            end do
+            ! F_4 from the table, one lane at a time; the rest downward.  A
+            ! block beyond the table altogether is common, and is all SIMD.
+            if (minval(tt) >= BOYS_TMAX) then
+               !$omp simd private(x)
+               do i = 1, VL
+                  x = 0.5_dp/tt(i)
+                  ft(i) = 105.0_dp*SQRT_PI_2*sqrt(2.0_dp*x)*x*x*x*x
+               end do
+            else
+               do i = 1, VL
+                  if (tt(i) < BOYS_TMAX) then
+                     n = int(4.0_dp*tt(i))
+                     x = 8.0_dp*tt(i) - real(2*n + 1, dp)
+                     x2 = x*x
+                     ft(i) = boys_tab(0,n,4) + x*boys_tab(1,n,4) + x2*(boys_tab(2,n,4) + x*boys_tab(3,n,4)) &
+                           + (x2*x2)*(boys_tab(4,n,4) + x*boys_tab(5,n,4) + x2*(boys_tab(6,n,4) + x*boys_tab(7,n,4)))
+                  else
+                     x = 0.5_dp/tt(i)
+                     ft(i) = 105.0_dp*SQRT_PI_2*sqrt(2.0_dp*x)*x*x*x*x
+                  end if
+               end do
+            end if
+            !$omp simd private(f0, f1, f2, f3, f4, wa1, wa2, wa3, wa4, e, r, t2, ak, kbits, &
+            !$omp    zq2, zq3, zq4)
+            do i = 1, VL
+               f4 = ft(i)
+               ! exp(-T): 2**(-k) exp(r), |r| <= ln(2)/2.  Adding 2**52 rounds,
+               ! and leaves k in the low bits; see cint_rotaxis_lanes.
+               r = min(tt(i), 700.0_dp)
+               kbits = transfer(TWO_52 + r*INV_LN2, 1_int64)
+               ak = transfer(kbits, 1.0_dp) - TWO_52
+               r = (ak*LN2_HI - r) + ak*LN2_LO
+               t2 = r*r
+               e = ((1.0_dp + r*EXP_C(1)) + t2*(EXP_C(2) + r*EXP_C(3))) &
+                 + (t2*t2)*((EXP_C(4) + r*EXP_C(5)) + t2*(EXP_C(6) + r*EXP_C(7)) &
+                 + (t2*t2)*((EXP_C(8) + r*EXP_C(9)) + t2*(EXP_C(10) + r*EXP_C(11))))
+               e = e*transfer(ishft(1023_int64 - kbits, 52), 1.0_dp)
+               t2 = 2.0_dp*tt(i)
+               f3 = (t2*f4 + e)*(1.0_dp/7.0_dp)
+               f2 = (t2*f3 + e)*(1.0_dp/5.0_dp)
+               f1 = (t2*f2 + e)*(1.0_dp/3.0_dp)
+               f0 = (t2*f1 + e)
+               wa1 = w(i)*m2a(i)
+               wa2 = wa1*m2a(i)
+               wa3 = wa2*m2a(i)
+               wa4 = wa3*m2a(i)
+               zq2 = zq(i)*zq(i)
+               zq3 = zq2*zq(i)
+               zq4 = zq3*zq(i)
+               bz(i,1) = w(i)*f0
+               bz(i,2) = wa1*f1
+               bz(i,3) = wa1*f1*zq(i)
+               bz(i,4) = wa2*f2
+               bz(i,5) = wa2*f2*zq(i)
+               bz(i,6) = wa2*f2*zq2
+               bz(i,7) = wa3*f3
+               bz(i,8) = wa3*f3*zq(i)
+               bz(i,9) = wa3*f3*zq2
+               bz(i,10) = wa3*f3*zq3
+               bz(i,11) = wa4*f4
+               bz(i,12) = wa4*f4*zq(i)
+               bz(i,13) = wa4*f4*zq2
+               bz(i,14) = wa4*f4*zq3
+               bz(i,15) = wa4*f4*zq4
+            end do
+            do cc = 1, ncb
+               !$omp simd
+               do i = 1, VL
+                  s(i,1,cc) = s(i,1,cc) + gk(1,cc,bq)*bz(i,1)
+                  s(i,2,cc) = s(i,2,cc) + gk(2,cc,bq)*bz(i,2)
+                  s(i,3,cc) = s(i,3,cc) + gk(3,cc,bq)*bz(i,1)
+                  s(i,4,cc) = s(i,4,cc) + gk(2,cc,bq)*bz(i,3)
+                  s(i,5,cc) = s(i,5,cc) + gk(4,cc,bq)*bz(i,2)
+                  s(i,6,cc) = s(i,6,cc) + gk(5,cc,bq)*bz(i,1)
+                  s(i,7,cc) = s(i,7,cc) + gk(6,cc,bq)*bz(i,4)
+                  s(i,8,cc) = s(i,8,cc) + gk(6,cc,bq)*bz(i,2)
+                  s(i,9,cc) = s(i,9,cc) + gk(7,cc,bq)*bz(i,2)
+                  s(i,10,cc) = s(i,10,cc) + gk(6,cc,bq)*bz(i,5)
+                  s(i,11,cc) = s(i,11,cc) + gk(8,cc,bq)*bz(i,1)
+                  s(i,12,cc) = s(i,12,cc) + gk(4,cc,bq)*bz(i,3)
+                  s(i,13,cc) = s(i,13,cc) + gk(9,cc,bq)*bz(i,2)
+                  s(i,14,cc) = s(i,14,cc) + gk(10,cc,bq)*bz(i,1)
+                  s(i,15,cc) = s(i,15,cc) + gk(9,cc,bq)*bz(i,3)
+                  s(i,16,cc) = s(i,16,cc) + gk(7,cc,bq)*bz(i,3)
+                  s(i,17,cc) = s(i,17,cc) + gk(6,cc,bq)*bz(i,6)
+                  s(i,18,cc) = s(i,18,cc) + gk(1,cc,bq)*bz(i,2)
+                  s(i,19,cc) = s(i,19,cc) + gk(2,cc,bq)*bz(i,4)
+                  s(i,20,cc) = s(i,20,cc) + gk(3,cc,bq)*bz(i,2)
+                  s(i,21,cc) = s(i,21,cc) + gk(2,cc,bq)*bz(i,5)
+                  s(i,22,cc) = s(i,22,cc) + gk(4,cc,bq)*bz(i,4)
+                  s(i,23,cc) = s(i,23,cc) + gk(5,cc,bq)*bz(i,2)
+                  s(i,24,cc) = s(i,24,cc) + gk(6,cc,bq)*bz(i,7)
+                  s(i,25,cc) = s(i,25,cc) + gk(7,cc,bq)*bz(i,4)
+                  s(i,26,cc) = s(i,26,cc) + gk(6,cc,bq)*bz(i,8)
+                  s(i,27,cc) = s(i,27,cc) + gk(8,cc,bq)*bz(i,2)
+                  s(i,28,cc) = s(i,28,cc) + gk(4,cc,bq)*bz(i,5)
+                  s(i,29,cc) = s(i,29,cc) + gk(9,cc,bq)*bz(i,4)
+                  s(i,30,cc) = s(i,30,cc) + gk(10,cc,bq)*bz(i,2)
+                  s(i,31,cc) = s(i,31,cc) + gk(9,cc,bq)*bz(i,5)
+                  s(i,32,cc) = s(i,32,cc) + gk(7,cc,bq)*bz(i,5)
+                  s(i,33,cc) = s(i,33,cc) + gk(6,cc,bq)*bz(i,9)
+                  s(i,34,cc) = s(i,34,cc) + gk(1,cc,bq)*bz(i,3)
+                  s(i,35,cc) = s(i,35,cc) + gk(3,cc,bq)*bz(i,3)
+                  s(i,36,cc) = s(i,36,cc) + gk(2,cc,bq)*bz(i,6)
+                  s(i,37,cc) = s(i,37,cc) + gk(5,cc,bq)*bz(i,3)
+                  s(i,38,cc) = s(i,38,cc) + gk(8,cc,bq)*bz(i,3)
+                  s(i,39,cc) = s(i,39,cc) + gk(4,cc,bq)*bz(i,6)
+                  s(i,40,cc) = s(i,40,cc) + gk(10,cc,bq)*bz(i,3)
+                  s(i,41,cc) = s(i,41,cc) + gk(9,cc,bq)*bz(i,6)
+                  s(i,42,cc) = s(i,42,cc) + gk(7,cc,bq)*bz(i,6)
+                  s(i,43,cc) = s(i,43,cc) + gk(6,cc,bq)*bz(i,10)
+                  s(i,44,cc) = s(i,44,cc) + gk(1,cc,bq)*bz(i,4)
+                  s(i,45,cc) = s(i,45,cc) + gk(2,cc,bq)*bz(i,7)
+                  s(i,46,cc) = s(i,46,cc) + gk(3,cc,bq)*bz(i,4)
+                  s(i,47,cc) = s(i,47,cc) + gk(2,cc,bq)*bz(i,8)
+                  s(i,48,cc) = s(i,48,cc) + gk(4,cc,bq)*bz(i,7)
+                  s(i,49,cc) = s(i,49,cc) + gk(5,cc,bq)*bz(i,4)
+                  s(i,50,cc) = s(i,50,cc) + gk(6,cc,bq)*bz(i,11)
+                  s(i,51,cc) = s(i,51,cc) + gk(7,cc,bq)*bz(i,7)
+                  s(i,52,cc) = s(i,52,cc) + gk(6,cc,bq)*bz(i,12)
+                  s(i,53,cc) = s(i,53,cc) + gk(8,cc,bq)*bz(i,4)
+                  s(i,54,cc) = s(i,54,cc) + gk(4,cc,bq)*bz(i,8)
+                  s(i,55,cc) = s(i,55,cc) + gk(9,cc,bq)*bz(i,7)
+                  s(i,56,cc) = s(i,56,cc) + gk(10,cc,bq)*bz(i,4)
+                  s(i,57,cc) = s(i,57,cc) + gk(9,cc,bq)*bz(i,8)
+                  s(i,58,cc) = s(i,58,cc) + gk(7,cc,bq)*bz(i,8)
+                  s(i,59,cc) = s(i,59,cc) + gk(6,cc,bq)*bz(i,13)
+                  s(i,60,cc) = s(i,60,cc) + gk(1,cc,bq)*bz(i,5)
+                  s(i,61,cc) = s(i,61,cc) + gk(3,cc,bq)*bz(i,5)
+                  s(i,62,cc) = s(i,62,cc) + gk(2,cc,bq)*bz(i,9)
+                  s(i,63,cc) = s(i,63,cc) + gk(5,cc,bq)*bz(i,5)
+                  s(i,64,cc) = s(i,64,cc) + gk(8,cc,bq)*bz(i,5)
+                  s(i,65,cc) = s(i,65,cc) + gk(4,cc,bq)*bz(i,9)
+                  s(i,66,cc) = s(i,66,cc) + gk(10,cc,bq)*bz(i,5)
+                  s(i,67,cc) = s(i,67,cc) + gk(9,cc,bq)*bz(i,9)
+                  s(i,68,cc) = s(i,68,cc) + gk(7,cc,bq)*bz(i,9)
+                  s(i,69,cc) = s(i,69,cc) + gk(6,cc,bq)*bz(i,14)
+                  s(i,70,cc) = s(i,70,cc) + gk(1,cc,bq)*bz(i,6)
+                  s(i,71,cc) = s(i,71,cc) + gk(3,cc,bq)*bz(i,6)
+                  s(i,72,cc) = s(i,72,cc) + gk(2,cc,bq)*bz(i,10)
+                  s(i,73,cc) = s(i,73,cc) + gk(5,cc,bq)*bz(i,6)
+                  s(i,74,cc) = s(i,74,cc) + gk(8,cc,bq)*bz(i,6)
+                  s(i,75,cc) = s(i,75,cc) + gk(4,cc,bq)*bz(i,10)
+                  s(i,76,cc) = s(i,76,cc) + gk(10,cc,bq)*bz(i,6)
+                  s(i,77,cc) = s(i,77,cc) + gk(9,cc,bq)*bz(i,10)
+                  s(i,78,cc) = s(i,78,cc) + gk(7,cc,bq)*bz(i,10)
+                  s(i,79,cc) = s(i,79,cc) + gk(6,cc,bq)*bz(i,15)
+               end do
+            end do
+         end do
+         if (.not. hit) cycle
+         any = .true.
+         do ck = 1, nck
+            !$omp simd private(iq, yc, yd, ax)
+            do i = 1, VL
+               iq = kp(i,kb,2); yc = kp(i,kb,3); yd = kp(i,kb,4); ax = kp(i,kb,5)
+               kt(i,1,ck) = kcd(i,kb,4,ck)*iq*iq
+               kt(i,2,ck) = kcd(i,kb,4,ck)*iq*iq*ax
+               kt(i,3,ck) = kcd(i,kb,2,ck)*iq
+               kt(i,4,ck) = kcd(i,kb,3,ck)*iq
+               kt(i,5,ck) = kcd(i,kb,4,ck)*iq*yc
+               kt(i,6,ck) = kcd(i,kb,4,ck)*iq*yd
+               kt(i,7,ck) = kcd(i,kb,4,ck)*iq*iq*ax*ax
+               kt(i,8,ck) = kcd(i,kb,2,ck)*iq*ax
+               kt(i,9,ck) = kcd(i,kb,3,ck)*iq*ax
+               kt(i,10,ck) = kcd(i,kb,4,ck)*iq*yc*ax
+               kt(i,11,ck) = kcd(i,kb,4,ck)*iq*yd*ax
+               kt(i,12,ck) = kcd(i,kb,1,ck)
+               kt(i,13,ck) = kcd(i,kb,2,ck)*yd
+               kt(i,14,ck) = kcd(i,kb,3,ck)*yc
+               kt(i,15,ck) = kcd(i,kb,4,ck)*iq
+               kt(i,16,ck) = kcd(i,kb,4,ck)*yc*yd
+               kt(i,17,ck) = kcd(i,kb,2,ck)*iq*ax*ax
+               kt(i,18,ck) = kcd(i,kb,3,ck)*iq*ax*ax
+               kt(i,19,ck) = kcd(i,kb,4,ck)*iq*yc*ax*ax
+               kt(i,20,ck) = kcd(i,kb,4,ck)*iq*yd*ax*ax
+               kt(i,21,ck) = kcd(i,kb,4,ck)*iq*iq*ax*ax*ax
+               kt(i,22,ck) = kcd(i,kb,1,ck)*ax
+               kt(i,23,ck) = kcd(i,kb,2,ck)*yd*ax
+               kt(i,24,ck) = kcd(i,kb,3,ck)*yc*ax
+               kt(i,25,ck) = kcd(i,kb,4,ck)*iq*ax
+               kt(i,26,ck) = kcd(i,kb,4,ck)*yc*yd*ax
+               kt(i,27,ck) = kcd(i,kb,1,ck)*ax*ax
+               kt(i,28,ck) = kcd(i,kb,2,ck)*yd*ax*ax
+               kt(i,29,ck) = kcd(i,kb,3,ck)*yc*ax*ax
+               kt(i,30,ck) = kcd(i,kb,4,ck)*iq*ax*ax
+               kt(i,31,ck) = kcd(i,kb,4,ck)*yc*yd*ax*ax
+               kt(i,32,ck) = kcd(i,kb,2,ck)*iq*ax*ax*ax
+               kt(i,33,ck) = kcd(i,kb,3,ck)*iq*ax*ax*ax
+               kt(i,34,ck) = kcd(i,kb,4,ck)*iq*yc*ax*ax*ax
+               kt(i,35,ck) = kcd(i,kb,4,ck)*iq*yd*ax*ax*ax
+               kt(i,36,ck) = kcd(i,kb,4,ck)*iq*iq*ax*ax*ax*ax
+            end do
+         end do
+         do cc = 1, ncb
+            !$omp simd
+            do i = 1, VL
+               u(i,1) = s(i,7,cc) + s(i,33,cc)
+               u(i,2) = s(i,24,cc) + s(i,59,cc)
+               u(i,3) = s(i,26,cc) + (1.0_dp/3.0_dp)*s(i,69,cc)
+               u(i,4) = s(i,6,cc) + s(i,8,cc)
+               u(i,5) = s(i,7,cc) + (1.0_dp/3.0_dp)*s(i,23,cc)
+               u(i,6) = s(i,19,cc) + s(i,62,cc)
+               u(i,7) = s(i,22,cc) + s(i,65,cc)
+               u(i,8) = s(i,23,cc) + u(i,1)
+               u(i,9) = s(i,25,cc) + s(i,68,cc)
+               u(i,10) = s(i,29,cc) + s(i,67,cc)
+               u(i,11) = s(i,31,cc) + s(i,32,cc)
+               u(i,12) = s(i,57,cc) + u(i,2)
+               u(i,13) = u(i,3) + (1.0_dp/3.0_dp)*u(i,9)
+               u(i,73) = s(i,1,cc)
+               u(i,69) = s(i,2,cc)
+               u(i,74) = s(i,3,cc) + s(i,4,cc)
+               u(i,70) = s(i,5,cc)
+               u(i,75) = u(i,4)
+               u(i,68) = s(i,7,cc)
+               u(i,71) = s(i,9,cc) + s(i,10,cc)
+               u(i,76) = s(i,11,cc) + s(i,12,cc)
+               u(i,72) = s(i,10,cc) + s(i,13,cc)
+               u(i,77) = s(i,14,cc) + s(i,15,cc) + s(i,16,cc) + s(i,17,cc) + u(i,4)
+               u(i,58) = s(i,18,cc)
+               u(i,22) = s(i,19,cc)
+               u(i,59) = s(i,20,cc) + s(i,21,cc)
+               u(i,23) = s(i,22,cc)
+               u(i,60) = u(i,5)
+               u(i,21) = s(i,24,cc)
+               u(i,24) = s(i,25,cc) + s(i,26,cc)
+               u(i,61) = s(i,7,cc) + s(i,23,cc)
+               u(i,62) = s(i,27,cc) + s(i,28,cc)
+               u(i,25) = s(i,26,cc) + s(i,29,cc)
+               u(i,63) = s(i,30,cc) + u(i,8) + u(i,11)
+               u(i,53) = s(i,34,cc)
+               u(i,64) = s(i,21,cc)
+               u(i,54) = s(i,2,cc) + s(i,35,cc) + s(i,36,cc)
+               u(i,65) = s(i,28,cc)
+               u(i,26) = s(i,26,cc)
+               u(i,55) = s(i,10,cc) + s(i,37,cc)
+               u(i,66) = s(i,32,cc) + u(i,1)
+               u(i,56) = s(i,5,cc) + s(i,38,cc) + s(i,39,cc)
+               u(i,67) = s(i,31,cc) + u(i,1)
+               u(i,57) = s(i,9,cc) + 3.0_dp*s(i,10,cc) + s(i,13,cc) + s(i,37,cc) + s(i,40,cc) + &
+                  s(i,41,cc) + s(i,42,cc) + s(i,43,cc)
+               u(i,33) = s(i,44,cc)
+               u(i,28) = s(i,45,cc)
+               u(i,34) = s(i,46,cc) + s(i,47,cc)
+               u(i,29) = s(i,48,cc)
+               u(i,19) = s(i,24,cc) + (1.0_dp/6.0_dp)*s(i,49,cc)
+               u(i,27) = s(i,50,cc)
+               u(i,30) = s(i,51,cc) + s(i,52,cc)
+               u(i,20) = s(i,24,cc) + s(i,49,cc)
+               u(i,35) = s(i,53,cc) + s(i,54,cc)
+               u(i,31) = s(i,52,cc) + s(i,55,cc)
+               u(i,36) = s(i,49,cc) + s(i,56,cc) + s(i,58,cc) + u(i,12)
+               u(i,52) = s(i,24,cc) + (1.0_dp/3.0_dp)*s(i,49,cc)
+               u(i,42) = s(i,60,cc)
+               u(i,37) = s(i,47,cc)
+               u(i,43) = s(i,61,cc) + u(i,6)
+               u(i,38) = s(i,54,cc)
+               u(i,32) = s(i,52,cc)
+               u(i,44) = s(i,26,cc) + (1.0_dp/3.0_dp)*s(i,63,cc)
+               u(i,39) = s(i,58,cc) + u(i,2)
+               u(i,45) = s(i,26,cc) + s(i,63,cc)
+               u(i,46) = s(i,64,cc) + u(i,7)
+               u(i,40) = u(i,12)
+               u(i,47) = s(i,63,cc) + s(i,66,cc) + u(i,10) + 3.0_dp*u(i,13)
+               u(i,14) = s(i,18,cc) + s(i,70,cc)
+               u(i,48) = u(i,6)
+               u(i,15) = s(i,20,cc) + 3.0_dp*s(i,21,cc) + s(i,71,cc) + s(i,72,cc)
+               u(i,49) = u(i,7)
+               u(i,41) = u(i,2)
+               u(i,16) = s(i,73,cc) + u(i,8)
+               u(i,50) = 3.0_dp*u(i,13)
+               u(i,17) = s(i,27,cc) + 3.0_dp*s(i,28,cc) + s(i,74,cc) + s(i,75,cc)
+               u(i,51) = u(i,3) + (1.0_dp/3.0_dp)*u(i,10)
+               u(i,18) = (1.0_dp/3.0_dp)*s(i,30,cc) + 2.0_dp*s(i,33,cc) + &
+                  (1.0_dp/3.0_dp)*s(i,73,cc) + (1.0_dp/3.0_dp)*s(i,76,cc) + &
+                  (1.0_dp/3.0_dp)*s(i,77,cc) + (1.0_dp/3.0_dp)*s(i,78,cc) + &
+                  (1.0_dp/3.0_dp)*s(i,79,cc) + u(i,5) + u(i,11)
+            end do
+            !$omp simd
+            do n = 1, 64
+               ut(n,1) = u(1,13+n)
+               ut(n,2) = u(2,13+n)
+               ut(n,3) = u(3,13+n)
+               ut(n,4) = u(4,13+n)
+            end do
+            do ck = 1, nck
+               do i = 1, min(VL, nket - VL*(kb - 1))
+                  if (first .and. i == 1) then
+                     !$omp simd
+                     do n = 1, 40
+                        v(0+n,cc,ck) = kt(i,1,ck)*ut(n,i)
+                     end do
+                     !$omp simd
+                     do n = 1, 12
+                        v(40+n,cc,ck) = kt(i,1,ck)*ut(44+n,i)
+                     end do
+                     !$omp simd
+                     do n = 1, 32
+                        v(52+n,cc,ck) = kt(i,2,ck)*ut(7+n,i)
+                     end do
+                     do kr = 1, 4
+                        !$omp simd
+                        do n = 1, 8
+                           v(84+8*(kr-1)+n,cc,ck) = kt(i,2+kr,ck)*ut(7+n,i)
+                        end do
+                     end do
+                     do kr = 1, 4
+                        !$omp simd
+                        do n = 1, 20
+                           v(116+20*(kr-1)+n,cc,ck) = kt(i,2+kr,ck)*ut(39+n,i)
+                        end do
+                     end do
+                     !$omp simd
+                     do n = 1, 4
+                        v(196+n,cc,ck) = kt(i,7,ck)*ut(5+n,i)
+                     end do
+                     !$omp simd
+                     do n = 1, 16
+                        v(200+n,cc,ck) = kt(i,7,ck)*ut(13+n,i)
+                     end do
+                     do kr = 1, 4
+                        !$omp simd
+                        do n = 1, 8
+                           v(216+8*(kr-1)+n,cc,ck) = kt(i,7+kr,ck)*ut(7+n,i)
+                        end do
+                     end do
+                     do kr = 1, 4
+                        !$omp simd
+                        do n = 1, 12
+                           v(248+12*(kr-1)+n,cc,ck) = kt(i,7+kr,ck)*ut(44+n,i)
+                        end do
+                     end do
+                     do kr = 1, 5
+                        !$omp simd
+                        do n = 1, 12
+                           v(296+12*(kr-1)+n,cc,ck) = kt(i,11+kr,ck)*ut(52+n,i)
+                        end do
+                     end do
+                     do kr = 1, 4
+                        !$omp simd
+                        do n = 1, 8
+                           v(356+8*(kr-1)+n,cc,ck) = kt(i,16+kr,ck)*ut(7+n,i)
+                        end do
+                     end do
+                     !$omp simd
+                     do n = 1, 8
+                        v(388+n,cc,ck) = kt(i,21,ck)*ut(13+n,i)
+                     end do
+                     do kr = 1, 5
+                        !$omp simd
+                        do n = 1, 8
+                           v(396+8*(kr-1)+n,cc,ck) = kt(i,21+kr,ck)*ut(54+n,i)
+                        end do
+                     end do
+                     do kr = 1, 5
+                        !$omp simd
+                        do n = 1, 4
+                           v(436+4*(kr-1)+n,cc,ck) = kt(i,26+kr,ck)*ut(54+n,i)
+                        end do
+                     end do
+                     do kr = 1, 4
+                        !$omp simd
+                        do n = 1, 4
+                           v(456+4*(kr-1)+n,cc,ck) = kt(i,31+kr,ck)*ut(7+n,i)
+                        end do
+                     end do
+                     !$omp simd
+                     do n = 1, 4
+                        v(472+n,cc,ck) = kt(i,36,ck)*ut(13+n,i)
+                     end do
+                  else
+                     !$omp simd
+                     do n = 1, 40
+                        v(0+n,cc,ck) = v(0+n,cc,ck) + kt(i,1,ck)*ut(n,i)
+                     end do
+                     !$omp simd
+                     do n = 1, 12
+                        v(40+n,cc,ck) = v(40+n,cc,ck) + kt(i,1,ck)*ut(44+n,i)
+                     end do
+                     !$omp simd
+                     do n = 1, 32
+                        v(52+n,cc,ck) = v(52+n,cc,ck) + kt(i,2,ck)*ut(7+n,i)
+                     end do
+                     do kr = 1, 4
+                        !$omp simd
+                        do n = 1, 8
+                           v(84+8*(kr-1)+n,cc,ck) = v(84+8*(kr-1)+n,cc,ck) + kt(i,2+kr,ck)*ut(7+n,i)
+                        end do
+                     end do
+                     do kr = 1, 4
+                        !$omp simd
+                        do n = 1, 20
+                           v(116+20*(kr-1)+n,cc,ck) = v(116+20*(kr-1)+n,cc,ck) + kt(i,2+kr,ck)*ut(39+n,i)
+                        end do
+                     end do
+                     !$omp simd
+                     do n = 1, 4
+                        v(196+n,cc,ck) = v(196+n,cc,ck) + kt(i,7,ck)*ut(5+n,i)
+                     end do
+                     !$omp simd
+                     do n = 1, 16
+                        v(200+n,cc,ck) = v(200+n,cc,ck) + kt(i,7,ck)*ut(13+n,i)
+                     end do
+                     do kr = 1, 4
+                        !$omp simd
+                        do n = 1, 8
+                           v(216+8*(kr-1)+n,cc,ck) = v(216+8*(kr-1)+n,cc,ck) + kt(i,7+kr,ck)*ut(7+n,i)
+                        end do
+                     end do
+                     do kr = 1, 4
+                        !$omp simd
+                        do n = 1, 12
+                           v(248+12*(kr-1)+n,cc,ck) = v(248+12*(kr-1)+n,cc,ck) + kt(i,7+kr,ck)*ut(44+n,i)
+                        end do
+                     end do
+                     do kr = 1, 5
+                        !$omp simd
+                        do n = 1, 12
+                           v(296+12*(kr-1)+n,cc,ck) = v(296+12*(kr-1)+n,cc,ck) + kt(i,11+kr,ck)*ut(52+n,i)
+                        end do
+                     end do
+                     do kr = 1, 4
+                        !$omp simd
+                        do n = 1, 8
+                           v(356+8*(kr-1)+n,cc,ck) = v(356+8*(kr-1)+n,cc,ck) + kt(i,16+kr,ck)*ut(7+n,i)
+                        end do
+                     end do
+                     !$omp simd
+                     do n = 1, 8
+                        v(388+n,cc,ck) = v(388+n,cc,ck) + kt(i,21,ck)*ut(13+n,i)
+                     end do
+                     do kr = 1, 5
+                        !$omp simd
+                        do n = 1, 8
+                           v(396+8*(kr-1)+n,cc,ck) = v(396+8*(kr-1)+n,cc,ck) + kt(i,21+kr,ck)*ut(54+n,i)
+                        end do
+                     end do
+                     do kr = 1, 5
+                        !$omp simd
+                        do n = 1, 4
+                           v(436+4*(kr-1)+n,cc,ck) = v(436+4*(kr-1)+n,cc,ck) + kt(i,26+kr,ck)*ut(54+n,i)
+                        end do
+                     end do
+                     do kr = 1, 4
+                        !$omp simd
+                        do n = 1, 4
+                           v(456+4*(kr-1)+n,cc,ck) = v(456+4*(kr-1)+n,cc,ck) + kt(i,31+kr,ck)*ut(7+n,i)
+                        end do
+                     end do
+                     !$omp simd
+                     do n = 1, 4
+                        v(472+n,cc,ck) = v(472+n,cc,ck) + kt(i,36,ck)*ut(13+n,i)
+                     end do
+                  end if
+               end do
+            end do
+         end do
+         first = .false.
+      end do
       if (.not. any) return
       cm(1) = 1.0_dp
       cm(2) = cy
@@ -647,331 +553,848 @@ contains
       cm(22) = Rc*Rc*cy*cy
       do ck = 1, nck
          do cc = 1, ncb
-            res(1,cc+ncb*(ck-1)) = r(1,cc,ck)
-            res(2,cc+ncb*(ck-1)) = -r(2,cc,ck)
-            res(3,cc+ncb*(ck-1)) = -cm(2)*r(3,cc,ck)
-            res(4,cc+ncb*(ck-1)) = r(4,cc,ck)
-            res(5,cc+ncb*(ck-1)) = -r(5,cc,ck)
-            res(6,cc+ncb*(ck-1)) = r(6,cc,ck)
-            res(7,cc+ncb*(ck-1)) = cm(2)*r(7,cc,ck)
-            res(8,cc+ncb*(ck-1)) = -r(8,cc,ck)
-            res(9,cc+ncb*(ck-1)) = -cm(2)*r(9,cc,ck)
-            res(10,cc+ncb*(ck-1)) = cm(2)*r(7,cc,ck)
-            res(11,cc+ncb*(ck-1)) = r(10,cc,ck) + cm(3)*r(11,cc,ck)
-            res(12,cc+ncb*(ck-1)) = -cm(2)*r(12,cc,ck)
-            res(13,cc+ncb*(ck-1)) = r(13,cc,ck)
-            res(14,cc+ncb*(ck-1)) = -r(14,cc,ck)
-            res(15,cc+ncb*(ck-1)) = -cm(2)*r(15,cc,ck)
-            res(16,cc+ncb*(ck-1)) = r(16,cc,ck)
-            res(17,cc+ncb*(ck-1)) = r(17,cc,ck) + cm(4)*r(18,cc,ck)
-            res(18,cc+ncb*(ck-1)) = -r(19,cc,ck) - cm(4)*r(20,cc,ck)
-            res(19,cc+ncb*(ck-1)) = -cm(2)*r(21,cc,ck) - cm(5)*r(22,cc,ck)
-            res(20,cc+ncb*(ck-1)) = r(23,cc,ck) + cm(4)*r(24,cc,ck)
-            res(21,cc+ncb*(ck-1)) = -r(25,cc,ck) - cm(4)*r(26,cc,ck)
-            res(22,cc+ncb*(ck-1)) = 3.0_dp*r(27,cc,ck) + cm(4)*r(28,cc,ck)
-            res(23,cc+ncb*(ck-1)) = cm(2)*r(29,cc,ck) + cm(5)*r(30,cc,ck)
-            res(24,cc+ncb*(ck-1)) = -r(31,cc,ck) - cm(4)*r(32,cc,ck)
-            res(25,cc+ncb*(ck-1)) = -cm(2)*r(33,cc,ck) - cm(5)*r(34,cc,ck)
-            res(26,cc+ncb*(ck-1)) = cm(2)*r(29,cc,ck) + cm(5)*r(30,cc,ck)
-            res(27,cc+ncb*(ck-1)) = r(35,cc,ck) + cm(3)*r(36,cc,ck) + cm(4)*r(37,cc,ck) + &
-               cm(6)*r(38,cc,ck)
-            res(28,cc+ncb*(ck-1)) = -cm(2)*r(39,cc,ck) - cm(5)*r(40,cc,ck)
-            res(29,cc+ncb*(ck-1)) = r(41,cc,ck) + cm(4)*r(42,cc,ck)
-            res(30,cc+ncb*(ck-1)) = -r(43,cc,ck) - cm(4)*r(44,cc,ck)
-            res(31,cc+ncb*(ck-1)) = -cm(2)*r(45,cc,ck) - cm(5)*r(46,cc,ck)
-            res(32,cc+ncb*(ck-1)) = r(47,cc,ck) + cm(4)*r(48,cc,ck)
-            res(33,cc+ncb*(ck-1)) = cm(2)*r(49,cc,ck)
-            res(34,cc+ncb*(ck-1)) = -cm(2)*r(21,cc,ck)
-            res(35,cc+ncb*(ck-1)) = -r(50,cc,ck) - cm(3)*r(51,cc,ck)
-            res(36,cc+ncb*(ck-1)) = cm(2)*r(52,cc,ck)
-            res(37,cc+ncb*(ck-1)) = -cm(2)*r(33,cc,ck)
-            res(38,cc+ncb*(ck-1)) = cm(2)*r(53,cc,ck)
-            res(39,cc+ncb*(ck-1)) = r(54,cc,ck) + cm(3)*r(36,cc,ck)
-            res(40,cc+ncb*(ck-1)) = -cm(2)*r(39,cc,ck)
-            res(41,cc+ncb*(ck-1)) = -r(55,cc,ck) - cm(3)*r(56,cc,ck)
-            res(42,cc+ncb*(ck-1)) = r(54,cc,ck) + cm(3)*r(36,cc,ck)
-            res(43,cc+ncb*(ck-1)) = 3.0_dp*cm(2)*r(57,cc,ck) + cm(7)*r(58,cc,ck)
-            res(44,cc+ncb*(ck-1)) = -r(59,cc,ck) - cm(3)*r(60,cc,ck)
-            res(45,cc+ncb*(ck-1)) = cm(2)*r(61,cc,ck)
-            res(46,cc+ncb*(ck-1)) = -cm(2)*r(45,cc,ck)
-            res(47,cc+ncb*(ck-1)) = -r(62,cc,ck) - cm(3)*r(63,cc,ck)
-            res(48,cc+ncb*(ck-1)) = cm(2)*r(64,cc,ck)
-            res(49,cc+ncb*(ck-1)) = -r(65,cc,ck) + cm(8)*r(18,cc,ck)
-            res(50,cc+ncb*(ck-1)) = r(66,cc,ck) - cm(8)*r(20,cc,ck)
-            res(51,cc+ncb*(ck-1)) = cm(2)*r(67,cc,ck) - cm(9)*r(22,cc,ck)
-            res(52,cc+ncb*(ck-1)) = -r(68,cc,ck) + cm(8)*r(24,cc,ck)
-            res(53,cc+ncb*(ck-1)) = r(69,cc,ck) - cm(8)*r(26,cc,ck)
-            res(54,cc+ncb*(ck-1)) = -r(70,cc,ck) + cm(8)*r(28,cc,ck)
-            res(55,cc+ncb*(ck-1)) = -cm(2)*r(71,cc,ck) + cm(9)*r(30,cc,ck)
-            res(56,cc+ncb*(ck-1)) = r(72,cc,ck) - cm(8)*r(32,cc,ck)
-            res(57,cc+ncb*(ck-1)) = cm(2)*r(73,cc,ck) - cm(9)*r(34,cc,ck)
-            res(58,cc+ncb*(ck-1)) = -cm(2)*r(71,cc,ck) + cm(9)*r(30,cc,ck)
-            res(59,cc+ncb*(ck-1)) = -r(74,cc,ck) - cm(3)*r(75,cc,ck) + cm(8)*r(37,cc,ck) + &
-               cm(10)*r(38,cc,ck)
-            res(60,cc+ncb*(ck-1)) = cm(2)*r(76,cc,ck) - cm(9)*r(40,cc,ck)
-            res(61,cc+ncb*(ck-1)) = -r(77,cc,ck) + cm(8)*r(42,cc,ck)
-            res(62,cc+ncb*(ck-1)) = r(78,cc,ck) - cm(8)*r(44,cc,ck)
-            res(63,cc+ncb*(ck-1)) = cm(2)*r(79,cc,ck) - cm(9)*r(46,cc,ck)
-            res(64,cc+ncb*(ck-1)) = -r(80,cc,ck) + cm(8)*r(48,cc,ck)
-            res(65,cc+ncb*(ck-1)) = r(81,cc,ck) - cm(4)*r(82,cc,ck)
-            res(66,cc+ncb*(ck-1)) = -r(83,cc,ck) + cm(4)*r(84,cc,ck)
-            res(67,cc+ncb*(ck-1)) = -cm(2)*r(85,cc,ck) + cm(5)*r(86,cc,ck)
-            res(68,cc+ncb*(ck-1)) = r(87,cc,ck) - cm(4)*r(88,cc,ck)
-            res(69,cc+ncb*(ck-1)) = -r(89,cc,ck) + cm(4)*r(90,cc,ck)
-            res(70,cc+ncb*(ck-1)) = 3.0_dp*r(91,cc,ck) - cm(4)*r(92,cc,ck)
-            res(71,cc+ncb*(ck-1)) = cm(2)*r(93,cc,ck) - cm(5)*r(94,cc,ck)
-            res(72,cc+ncb*(ck-1)) = -r(95,cc,ck) + cm(4)*r(96,cc,ck)
-            res(73,cc+ncb*(ck-1)) = -cm(2)*r(97,cc,ck) + cm(5)*r(98,cc,ck)
-            res(74,cc+ncb*(ck-1)) = cm(2)*r(93,cc,ck) - cm(5)*r(94,cc,ck)
-            res(75,cc+ncb*(ck-1)) = r(99,cc,ck) + cm(3)*r(100,cc,ck) - cm(4)*r(101,cc,ck) - &
-               cm(6)*r(102,cc,ck)
-            res(76,cc+ncb*(ck-1)) = -cm(2)*r(103,cc,ck) + cm(5)*r(104,cc,ck)
-            res(77,cc+ncb*(ck-1)) = r(105,cc,ck) - cm(4)*r(106,cc,ck)
-            res(78,cc+ncb*(ck-1)) = -r(107,cc,ck) + cm(4)*r(108,cc,ck)
-            res(79,cc+ncb*(ck-1)) = -cm(2)*r(109,cc,ck) + cm(5)*r(110,cc,ck)
-            res(80,cc+ncb*(ck-1)) = r(111,cc,ck) - cm(4)*r(112,cc,ck)
-            res(81,cc+ncb*(ck-1)) = r(113,cc,ck) - cm(4)*r(114,cc,ck) - cm(11)*r(115,cc,ck)
-            res(82,cc+ncb*(ck-1)) = -r(116,cc,ck) + cm(4)*r(117,cc,ck) + cm(11)*r(118,cc,ck)
-            res(83,cc+ncb*(ck-1)) = -cm(2)*r(119,cc,ck) + cm(5)*r(120,cc,ck) + cm(12)*r(121,cc,ck)
-            res(84,cc+ncb*(ck-1)) = r(122,cc,ck) - cm(4)*r(123,cc,ck) - cm(11)*r(124,cc,ck)
-            res(85,cc+ncb*(ck-1)) = -r(125,cc,ck) + cm(4)*r(126,cc,ck) + cm(11)*r(127,cc,ck)
-            res(86,cc+ncb*(ck-1)) = r(128,cc,ck) + (-3.0_dp)*cm(4)*r(129,cc,ck) - &
-               cm(11)*r(130,cc,ck)
-            res(87,cc+ncb*(ck-1)) = cm(2)*r(131,cc,ck) - cm(5)*r(132,cc,ck) - cm(12)*r(133,cc,ck)
-            res(88,cc+ncb*(ck-1)) = -r(134,cc,ck) + cm(4)*r(135,cc,ck) + cm(11)*r(136,cc,ck)
-            res(89,cc+ncb*(ck-1)) = -cm(2)*r(137,cc,ck) + cm(5)*r(138,cc,ck) + cm(12)*r(139,cc,ck)
-            res(90,cc+ncb*(ck-1)) = cm(2)*r(131,cc,ck) - cm(5)*r(132,cc,ck) - cm(12)*r(133,cc,ck)
-            res(91,cc+ncb*(ck-1)) = r(140,cc,ck) + cm(3)*r(141,cc,ck) - cm(4)*r(142,cc,ck) - &
-               cm(6)*r(143,cc,ck) - cm(11)*r(144,cc,ck) - cm(13)*r(145,cc,ck)
-            res(92,cc+ncb*(ck-1)) = -cm(2)*r(146,cc,ck) + cm(5)*r(147,cc,ck) + cm(12)*r(148,cc,ck)
-            res(93,cc+ncb*(ck-1)) = r(149,cc,ck) - cm(4)*r(150,cc,ck) - cm(11)*r(151,cc,ck)
-            res(94,cc+ncb*(ck-1)) = -r(152,cc,ck) + cm(4)*r(153,cc,ck) + cm(11)*r(154,cc,ck)
-            res(95,cc+ncb*(ck-1)) = -cm(2)*r(155,cc,ck) + cm(5)*r(156,cc,ck) + cm(12)*r(157,cc,ck)
-            res(96,cc+ncb*(ck-1)) = r(158,cc,ck) - cm(4)*r(159,cc,ck) - cm(11)*r(160,cc,ck)
-            res(97,cc+ncb*(ck-1)) = cm(2)*r(161,cc,ck) - cm(5)*r(162,cc,ck)
-            res(98,cc+ncb*(ck-1)) = -cm(2)*r(163,cc,ck) + cm(5)*r(164,cc,ck)
-            res(99,cc+ncb*(ck-1)) = -r(165,cc,ck) - cm(3)*r(166,cc,ck) + cm(4)*r(167,cc,ck) + &
-               cm(6)*r(168,cc,ck)
-            res(100,cc+ncb*(ck-1)) = cm(2)*r(169,cc,ck) - cm(5)*r(170,cc,ck)
-            res(101,cc+ncb*(ck-1)) = -cm(2)*r(171,cc,ck) + cm(5)*r(172,cc,ck)
-            res(102,cc+ncb*(ck-1)) = cm(2)*r(173,cc,ck) - cm(5)*r(174,cc,ck)
-            res(103,cc+ncb*(ck-1)) = r(175,cc,ck) + cm(3)*r(176,cc,ck) - cm(4)*r(177,cc,ck) - &
-               cm(6)*r(178,cc,ck)
-            res(104,cc+ncb*(ck-1)) = -cm(2)*r(179,cc,ck) + cm(5)*r(180,cc,ck)
-            res(105,cc+ncb*(ck-1)) = -r(181,cc,ck) - cm(3)*r(182,cc,ck) + cm(4)*r(183,cc,ck) + &
-               cm(6)*r(184,cc,ck)
-            res(106,cc+ncb*(ck-1)) = r(175,cc,ck) + cm(3)*r(176,cc,ck) - cm(4)*r(177,cc,ck) - &
-               cm(6)*r(178,cc,ck)
-            res(107,cc+ncb*(ck-1)) = 3.0_dp*cm(2)*r(185,cc,ck) + (-3.0_dp)*cm(5)*r(186,cc,ck) + &
-               cm(7)*r(187,cc,ck) - cm(14)*r(188,cc,ck)
-            res(108,cc+ncb*(ck-1)) = -r(189,cc,ck) - cm(3)*r(190,cc,ck) + cm(4)*r(191,cc,ck) + &
-               cm(6)*r(192,cc,ck)
-            res(109,cc+ncb*(ck-1)) = cm(2)*r(193,cc,ck) - cm(5)*r(194,cc,ck)
-            res(110,cc+ncb*(ck-1)) = -cm(2)*r(195,cc,ck) + cm(5)*r(196,cc,ck)
-            res(111,cc+ncb*(ck-1)) = -r(197,cc,ck) - cm(3)*r(198,cc,ck) + cm(4)*r(199,cc,ck) + &
-               cm(6)*r(200,cc,ck)
-            res(112,cc+ncb*(ck-1)) = cm(2)*r(201,cc,ck) - cm(5)*r(202,cc,ck)
-            res(113,cc+ncb*(ck-1)) = -r(203,cc,ck) + cm(4)*r(204,cc,ck) + cm(8)*r(205,cc,ck) - &
-               cm(15)*r(115,cc,ck)
-            res(114,cc+ncb*(ck-1)) = r(206,cc,ck) - cm(4)*r(207,cc,ck) - cm(8)*r(208,cc,ck) + &
-               cm(15)*r(118,cc,ck)
-            res(115,cc+ncb*(ck-1)) = cm(2)*r(209,cc,ck) - cm(5)*r(210,cc,ck) - cm(9)*r(211,cc,ck) + &
-               cm(16)*r(121,cc,ck)
-            res(116,cc+ncb*(ck-1)) = -r(212,cc,ck) + cm(4)*r(213,cc,ck) + cm(8)*r(214,cc,ck) - &
-               cm(15)*r(124,cc,ck)
-            res(117,cc+ncb*(ck-1)) = r(215,cc,ck) - cm(4)*r(216,cc,ck) - cm(8)*r(217,cc,ck) + &
-               cm(15)*r(127,cc,ck)
-            res(118,cc+ncb*(ck-1)) = -r(218,cc,ck) + cm(4)*r(219,cc,ck) + 3.0_dp*cm(8)*r(220,cc,ck) &
-               - cm(15)*r(130,cc,ck)
-            res(119,cc+ncb*(ck-1)) = -cm(2)*r(221,cc,ck) + cm(5)*r(222,cc,ck) + cm(9)*r(223,cc,ck) &
-               - cm(16)*r(133,cc,ck)
-            res(120,cc+ncb*(ck-1)) = r(224,cc,ck) - cm(4)*r(225,cc,ck) - cm(8)*r(226,cc,ck) + &
-               cm(15)*r(136,cc,ck)
-            res(121,cc+ncb*(ck-1)) = cm(2)*r(227,cc,ck) - cm(5)*r(228,cc,ck) - cm(9)*r(229,cc,ck) + &
-               cm(16)*r(139,cc,ck)
-            res(122,cc+ncb*(ck-1)) = -cm(2)*r(221,cc,ck) + cm(5)*r(222,cc,ck) + cm(9)*r(223,cc,ck) &
-               - cm(16)*r(133,cc,ck)
-            res(123,cc+ncb*(ck-1)) = -r(230,cc,ck) - cm(3)*r(231,cc,ck) + cm(4)*r(232,cc,ck) + &
-               cm(6)*r(233,cc,ck) + cm(8)*r(234,cc,ck) + cm(10)*r(235,cc,ck) - cm(15)*r(144,cc,ck) &
-               - cm(17)*r(145,cc,ck)
-            res(124,cc+ncb*(ck-1)) = cm(2)*r(236,cc,ck) - cm(5)*r(237,cc,ck) - cm(9)*r(238,cc,ck) + &
-               cm(16)*r(148,cc,ck)
-            res(125,cc+ncb*(ck-1)) = -r(239,cc,ck) + cm(4)*r(240,cc,ck) + cm(8)*r(241,cc,ck) - &
-               cm(15)*r(151,cc,ck)
-            res(126,cc+ncb*(ck-1)) = r(242,cc,ck) - cm(4)*r(243,cc,ck) - cm(8)*r(244,cc,ck) + &
-               cm(15)*r(154,cc,ck)
-            res(127,cc+ncb*(ck-1)) = cm(2)*r(245,cc,ck) - cm(5)*r(246,cc,ck) - cm(9)*r(247,cc,ck) + &
-               cm(16)*r(157,cc,ck)
-            res(128,cc+ncb*(ck-1)) = -r(248,cc,ck) + cm(4)*r(249,cc,ck) + cm(8)*r(250,cc,ck) - &
-               cm(15)*r(160,cc,ck)
-            res(129,cc+ncb*(ck-1)) = cm(2)*r(251,cc,ck)
-            res(130,cc+ncb*(ck-1)) = -cm(2)*r(85,cc,ck)
-            res(131,cc+ncb*(ck-1)) = -r(252,cc,ck) - cm(3)*r(253,cc,ck)
-            res(132,cc+ncb*(ck-1)) = cm(2)*r(254,cc,ck)
-            res(133,cc+ncb*(ck-1)) = -cm(2)*r(97,cc,ck)
-            res(134,cc+ncb*(ck-1)) = cm(2)*r(255,cc,ck)
-            res(135,cc+ncb*(ck-1)) = r(256,cc,ck) + cm(3)*r(100,cc,ck)
-            res(136,cc+ncb*(ck-1)) = -cm(2)*r(103,cc,ck)
-            res(137,cc+ncb*(ck-1)) = -r(257,cc,ck) - cm(3)*r(258,cc,ck)
-            res(138,cc+ncb*(ck-1)) = r(256,cc,ck) + cm(3)*r(100,cc,ck)
-            res(139,cc+ncb*(ck-1)) = 3.0_dp*cm(2)*r(259,cc,ck) + cm(7)*r(260,cc,ck)
-            res(140,cc+ncb*(ck-1)) = -r(261,cc,ck) - cm(3)*r(262,cc,ck)
-            res(141,cc+ncb*(ck-1)) = cm(2)*r(263,cc,ck)
-            res(142,cc+ncb*(ck-1)) = -cm(2)*r(109,cc,ck)
-            res(143,cc+ncb*(ck-1)) = -r(264,cc,ck) - cm(3)*r(265,cc,ck)
-            res(144,cc+ncb*(ck-1)) = cm(2)*r(266,cc,ck)
-            res(145,cc+ncb*(ck-1)) = cm(2)*r(161,cc,ck) + cm(5)*r(267,cc,ck)
-            res(146,cc+ncb*(ck-1)) = -cm(2)*r(163,cc,ck) - cm(5)*r(211,cc,ck)
-            res(147,cc+ncb*(ck-1)) = -r(165,cc,ck) - cm(3)*r(166,cc,ck) - cm(4)*r(268,cc,ck) - &
-               cm(6)*r(269,cc,ck)
-            res(148,cc+ncb*(ck-1)) = cm(2)*r(169,cc,ck) + cm(5)*r(270,cc,ck)
-            res(149,cc+ncb*(ck-1)) = -cm(2)*r(171,cc,ck) - cm(5)*r(229,cc,ck)
-            res(150,cc+ncb*(ck-1)) = cm(2)*r(173,cc,ck) + cm(5)*r(271,cc,ck)
-            res(151,cc+ncb*(ck-1)) = r(175,cc,ck) + cm(3)*r(176,cc,ck) + cm(4)*r(272,cc,ck) + &
-               cm(6)*r(235,cc,ck)
-            res(152,cc+ncb*(ck-1)) = -cm(2)*r(179,cc,ck) - cm(5)*r(238,cc,ck)
-            res(153,cc+ncb*(ck-1)) = -r(181,cc,ck) - cm(3)*r(182,cc,ck) - cm(4)*r(273,cc,ck) - &
-               cm(6)*r(274,cc,ck)
-            res(154,cc+ncb*(ck-1)) = r(175,cc,ck) + cm(3)*r(176,cc,ck) + cm(4)*r(272,cc,ck) + &
-               cm(6)*r(235,cc,ck)
-            res(155,cc+ncb*(ck-1)) = 3.0_dp*cm(2)*r(185,cc,ck) + 3.0_dp*cm(5)*r(275,cc,ck) + &
-               cm(7)*r(187,cc,ck) + cm(14)*r(276,cc,ck)
-            res(156,cc+ncb*(ck-1)) = -r(189,cc,ck) - cm(3)*r(190,cc,ck) - cm(4)*r(277,cc,ck) - &
-               cm(6)*r(278,cc,ck)
-            res(157,cc+ncb*(ck-1)) = cm(2)*r(193,cc,ck) + cm(5)*r(279,cc,ck)
-            res(158,cc+ncb*(ck-1)) = -cm(2)*r(195,cc,ck) - cm(5)*r(247,cc,ck)
-            res(159,cc+ncb*(ck-1)) = -r(197,cc,ck) - cm(3)*r(198,cc,ck) - cm(4)*r(280,cc,ck) - &
-               cm(6)*r(281,cc,ck)
-            res(160,cc+ncb*(ck-1)) = cm(2)*r(201,cc,ck) + cm(5)*r(282,cc,ck)
-            res(161,cc+ncb*(ck-1)) = r(283,cc,ck) + cm(3)*r(284,cc,ck)
-            res(162,cc+ncb*(ck-1)) = -r(285,cc,ck) - cm(3)*r(166,cc,ck)
-            res(163,cc+ncb*(ck-1)) = -cm(2)*r(286,cc,ck) - cm(7)*r(287,cc,ck)
-            res(164,cc+ncb*(ck-1)) = r(288,cc,ck) + cm(3)*r(289,cc,ck)
-            res(165,cc+ncb*(ck-1)) = -r(290,cc,ck) - cm(3)*r(182,cc,ck)
-            res(166,cc+ncb*(ck-1)) = r(291,cc,ck) + cm(3)*r(292,cc,ck)
-            res(167,cc+ncb*(ck-1)) = cm(2)*r(293,cc,ck) + cm(7)*r(187,cc,ck)
-            res(168,cc+ncb*(ck-1)) = -r(294,cc,ck) - cm(3)*r(190,cc,ck)
-            res(169,cc+ncb*(ck-1)) = -cm(2)*r(295,cc,ck) - cm(7)*r(296,cc,ck)
-            res(170,cc+ncb*(ck-1)) = cm(2)*r(293,cc,ck) + cm(7)*r(187,cc,ck)
-            res(171,cc+ncb*(ck-1)) = r(297,cc,ck) + cm(3)*r(298,cc,ck) + cm(18)*r(299,cc,ck)
-            res(172,cc+ncb*(ck-1)) = -cm(2)*r(300,cc,ck) - cm(7)*r(301,cc,ck)
-            res(173,cc+ncb*(ck-1)) = r(302,cc,ck) + cm(3)*r(303,cc,ck)
-            res(174,cc+ncb*(ck-1)) = -r(304,cc,ck) - cm(3)*r(198,cc,ck)
-            res(175,cc+ncb*(ck-1)) = -cm(2)*r(305,cc,ck) - cm(7)*r(306,cc,ck)
-            res(176,cc+ncb*(ck-1)) = r(307,cc,ck) + cm(3)*r(308,cc,ck)
-            res(177,cc+ncb*(ck-1)) = -cm(2)*r(309,cc,ck) + cm(9)*r(267,cc,ck)
-            res(178,cc+ncb*(ck-1)) = cm(2)*r(209,cc,ck) - cm(9)*r(211,cc,ck)
-            res(179,cc+ncb*(ck-1)) = r(310,cc,ck) + cm(3)*r(311,cc,ck) - cm(8)*r(268,cc,ck) - &
-               cm(10)*r(269,cc,ck)
-            res(180,cc+ncb*(ck-1)) = -cm(2)*r(312,cc,ck) + cm(9)*r(270,cc,ck)
-            res(181,cc+ncb*(ck-1)) = cm(2)*r(227,cc,ck) - cm(9)*r(229,cc,ck)
-            res(182,cc+ncb*(ck-1)) = -cm(2)*r(313,cc,ck) + cm(9)*r(271,cc,ck)
-            res(183,cc+ncb*(ck-1)) = -r(314,cc,ck) - cm(3)*r(231,cc,ck) + cm(8)*r(272,cc,ck) + &
-               cm(10)*r(235,cc,ck)
-            res(184,cc+ncb*(ck-1)) = cm(2)*r(236,cc,ck) - cm(9)*r(238,cc,ck)
-            res(185,cc+ncb*(ck-1)) = r(315,cc,ck) + cm(3)*r(316,cc,ck) - cm(8)*r(273,cc,ck) - &
-               cm(10)*r(274,cc,ck)
-            res(186,cc+ncb*(ck-1)) = -r(314,cc,ck) - cm(3)*r(231,cc,ck) + cm(8)*r(272,cc,ck) + &
-               cm(10)*r(235,cc,ck)
-            res(187,cc+ncb*(ck-1)) = (-3.0_dp)*cm(2)*r(317,cc,ck) - cm(7)*r(318,cc,ck) + &
-               3.0_dp*cm(9)*r(275,cc,ck) + cm(19)*r(276,cc,ck)
-            res(188,cc+ncb*(ck-1)) = r(319,cc,ck) + cm(3)*r(320,cc,ck) - cm(8)*r(277,cc,ck) - &
-               cm(10)*r(278,cc,ck)
-            res(189,cc+ncb*(ck-1)) = -cm(2)*r(321,cc,ck) + cm(9)*r(279,cc,ck)
-            res(190,cc+ncb*(ck-1)) = cm(2)*r(245,cc,ck) - cm(9)*r(247,cc,ck)
-            res(191,cc+ncb*(ck-1)) = r(322,cc,ck) + cm(3)*r(323,cc,ck) - cm(8)*r(280,cc,ck) - &
-               cm(10)*r(281,cc,ck)
-            res(192,cc+ncb*(ck-1)) = -cm(2)*r(324,cc,ck) + cm(9)*r(282,cc,ck)
-            res(193,cc+ncb*(ck-1)) = -r(325,cc,ck) - cm(8)*r(82,cc,ck)
-            res(194,cc+ncb*(ck-1)) = r(326,cc,ck) + cm(8)*r(84,cc,ck)
-            res(195,cc+ncb*(ck-1)) = cm(2)*r(327,cc,ck) + cm(9)*r(86,cc,ck)
-            res(196,cc+ncb*(ck-1)) = -r(328,cc,ck) - cm(8)*r(88,cc,ck)
-            res(197,cc+ncb*(ck-1)) = r(329,cc,ck) + cm(8)*r(90,cc,ck)
-            res(198,cc+ncb*(ck-1)) = -r(330,cc,ck) - cm(8)*r(92,cc,ck)
-            res(199,cc+ncb*(ck-1)) = -cm(2)*r(331,cc,ck) - cm(9)*r(94,cc,ck)
-            res(200,cc+ncb*(ck-1)) = r(332,cc,ck) + cm(8)*r(96,cc,ck)
-            res(201,cc+ncb*(ck-1)) = cm(2)*r(333,cc,ck) + cm(9)*r(98,cc,ck)
-            res(202,cc+ncb*(ck-1)) = -cm(2)*r(331,cc,ck) - cm(9)*r(94,cc,ck)
-            res(203,cc+ncb*(ck-1)) = -r(334,cc,ck) - cm(3)*r(335,cc,ck) - cm(8)*r(101,cc,ck) - &
-               cm(10)*r(102,cc,ck)
-            res(204,cc+ncb*(ck-1)) = cm(2)*r(336,cc,ck) + cm(9)*r(104,cc,ck)
-            res(205,cc+ncb*(ck-1)) = -r(337,cc,ck) - cm(8)*r(106,cc,ck)
-            res(206,cc+ncb*(ck-1)) = r(338,cc,ck) + cm(8)*r(108,cc,ck)
-            res(207,cc+ncb*(ck-1)) = cm(2)*r(339,cc,ck) + cm(9)*r(110,cc,ck)
-            res(208,cc+ncb*(ck-1)) = -r(340,cc,ck) - cm(8)*r(112,cc,ck)
-            res(209,cc+ncb*(ck-1)) = -r(203,cc,ck) - cm(4)*r(341,cc,ck) - cm(8)*r(342,cc,ck) - &
-               cm(15)*r(115,cc,ck)
-            res(210,cc+ncb*(ck-1)) = r(206,cc,ck) + cm(4)*r(343,cc,ck) + cm(8)*r(344,cc,ck) + &
-               cm(15)*r(118,cc,ck)
-            res(211,cc+ncb*(ck-1)) = cm(2)*r(209,cc,ck) + cm(5)*r(345,cc,ck) + cm(9)*r(164,cc,ck) + &
-               cm(16)*r(121,cc,ck)
-            res(212,cc+ncb*(ck-1)) = -r(212,cc,ck) - cm(4)*r(346,cc,ck) - cm(8)*r(347,cc,ck) - &
-               cm(15)*r(124,cc,ck)
-            res(213,cc+ncb*(ck-1)) = r(215,cc,ck) + cm(4)*r(348,cc,ck) + cm(8)*r(349,cc,ck) + &
-               cm(15)*r(127,cc,ck)
-            res(214,cc+ncb*(ck-1)) = -r(218,cc,ck) - cm(4)*r(350,cc,ck) + &
-               (-3.0_dp)*cm(8)*r(351,cc,ck) - cm(15)*r(130,cc,ck)
-            res(215,cc+ncb*(ck-1)) = -cm(2)*r(221,cc,ck) - cm(5)*r(352,cc,ck) - cm(9)*r(353,cc,ck) &
-               - cm(16)*r(133,cc,ck)
-            res(216,cc+ncb*(ck-1)) = r(224,cc,ck) + cm(4)*r(354,cc,ck) + cm(8)*r(355,cc,ck) + &
-               cm(15)*r(136,cc,ck)
-            res(217,cc+ncb*(ck-1)) = cm(2)*r(227,cc,ck) + cm(5)*r(356,cc,ck) + cm(9)*r(172,cc,ck) + &
-               cm(16)*r(139,cc,ck)
-            res(218,cc+ncb*(ck-1)) = -cm(2)*r(221,cc,ck) - cm(5)*r(352,cc,ck) - cm(9)*r(353,cc,ck) &
-               - cm(16)*r(133,cc,ck)
-            res(219,cc+ncb*(ck-1)) = -r(230,cc,ck) - cm(3)*r(231,cc,ck) - cm(4)*r(357,cc,ck) - &
-               cm(6)*r(358,cc,ck) - cm(8)*r(359,cc,ck) - cm(10)*r(178,cc,ck) - cm(15)*r(144,cc,ck) &
-               - cm(17)*r(145,cc,ck)
-            res(220,cc+ncb*(ck-1)) = cm(2)*r(236,cc,ck) + cm(5)*r(360,cc,ck) + cm(9)*r(180,cc,ck) + &
-               cm(16)*r(148,cc,ck)
-            res(221,cc+ncb*(ck-1)) = -r(239,cc,ck) - cm(4)*r(361,cc,ck) - cm(8)*r(362,cc,ck) - &
-               cm(15)*r(151,cc,ck)
-            res(222,cc+ncb*(ck-1)) = r(242,cc,ck) + cm(4)*r(363,cc,ck) + cm(8)*r(364,cc,ck) + &
-               cm(15)*r(154,cc,ck)
-            res(223,cc+ncb*(ck-1)) = cm(2)*r(245,cc,ck) + cm(5)*r(365,cc,ck) + cm(9)*r(196,cc,ck) + &
-               cm(16)*r(157,cc,ck)
-            res(224,cc+ncb*(ck-1)) = -r(248,cc,ck) - cm(4)*r(366,cc,ck) - cm(8)*r(367,cc,ck) - &
-               cm(15)*r(160,cc,ck)
-            res(225,cc+ncb*(ck-1)) = -cm(2)*r(309,cc,ck) - cm(9)*r(162,cc,ck)
-            res(226,cc+ncb*(ck-1)) = cm(2)*r(209,cc,ck) + cm(9)*r(164,cc,ck)
-            res(227,cc+ncb*(ck-1)) = r(310,cc,ck) + cm(3)*r(311,cc,ck) + cm(8)*r(167,cc,ck) + &
-               cm(10)*r(168,cc,ck)
-            res(228,cc+ncb*(ck-1)) = -cm(2)*r(312,cc,ck) - cm(9)*r(170,cc,ck)
-            res(229,cc+ncb*(ck-1)) = cm(2)*r(227,cc,ck) + cm(9)*r(172,cc,ck)
-            res(230,cc+ncb*(ck-1)) = -cm(2)*r(313,cc,ck) - cm(9)*r(174,cc,ck)
-            res(231,cc+ncb*(ck-1)) = -r(314,cc,ck) - cm(3)*r(231,cc,ck) - cm(8)*r(177,cc,ck) - &
-               cm(10)*r(178,cc,ck)
-            res(232,cc+ncb*(ck-1)) = cm(2)*r(236,cc,ck) + cm(9)*r(180,cc,ck)
-            res(233,cc+ncb*(ck-1)) = r(315,cc,ck) + cm(3)*r(316,cc,ck) + cm(8)*r(183,cc,ck) + &
-               cm(10)*r(184,cc,ck)
-            res(234,cc+ncb*(ck-1)) = -r(314,cc,ck) - cm(3)*r(231,cc,ck) - cm(8)*r(177,cc,ck) - &
-               cm(10)*r(178,cc,ck)
-            res(235,cc+ncb*(ck-1)) = (-3.0_dp)*cm(2)*r(317,cc,ck) - cm(7)*r(318,cc,ck) + &
-               (-3.0_dp)*cm(9)*r(186,cc,ck) - cm(19)*r(188,cc,ck)
-            res(236,cc+ncb*(ck-1)) = r(319,cc,ck) + cm(3)*r(320,cc,ck) + cm(8)*r(191,cc,ck) + &
-               cm(10)*r(192,cc,ck)
-            res(237,cc+ncb*(ck-1)) = -cm(2)*r(321,cc,ck) - cm(9)*r(194,cc,ck)
-            res(238,cc+ncb*(ck-1)) = cm(2)*r(245,cc,ck) + cm(9)*r(196,cc,ck)
-            res(239,cc+ncb*(ck-1)) = r(322,cc,ck) + cm(3)*r(323,cc,ck) + cm(8)*r(199,cc,ck) + &
-               cm(10)*r(200,cc,ck)
-            res(240,cc+ncb*(ck-1)) = -cm(2)*r(324,cc,ck) - cm(9)*r(202,cc,ck)
-            res(241,cc+ncb*(ck-1)) = r(368,cc,ck) + cm(8)*r(369,cc,ck) - cm(20)*r(115,cc,ck)
-            res(242,cc+ncb*(ck-1)) = -r(370,cc,ck) - cm(8)*r(371,cc,ck) + cm(20)*r(118,cc,ck)
-            res(243,cc+ncb*(ck-1)) = -cm(2)*r(372,cc,ck) - cm(9)*r(373,cc,ck) + cm(21)*r(121,cc,ck)
-            res(244,cc+ncb*(ck-1)) = r(374,cc,ck) + cm(8)*r(375,cc,ck) - cm(20)*r(124,cc,ck)
-            res(245,cc+ncb*(ck-1)) = -r(376,cc,ck) - cm(8)*r(377,cc,ck) + cm(20)*r(127,cc,ck)
-            res(246,cc+ncb*(ck-1)) = r(378,cc,ck) + cm(8)*r(379,cc,ck) - cm(20)*r(130,cc,ck)
-            res(247,cc+ncb*(ck-1)) = cm(2)*r(380,cc,ck) + cm(9)*r(381,cc,ck) - cm(21)*r(133,cc,ck)
-            res(248,cc+ncb*(ck-1)) = -r(382,cc,ck) - cm(8)*r(383,cc,ck) + cm(20)*r(136,cc,ck)
-            res(249,cc+ncb*(ck-1)) = -cm(2)*r(384,cc,ck) - cm(9)*r(385,cc,ck) + cm(21)*r(139,cc,ck)
-            res(250,cc+ncb*(ck-1)) = cm(2)*r(380,cc,ck) + cm(9)*r(381,cc,ck) - cm(21)*r(133,cc,ck)
-            res(251,cc+ncb*(ck-1)) = r(386,cc,ck) + cm(3)*r(387,cc,ck) + cm(8)*r(388,cc,ck) + &
-               cm(10)*r(389,cc,ck) - cm(20)*r(144,cc,ck) - cm(22)*r(145,cc,ck)
-            res(252,cc+ncb*(ck-1)) = -cm(2)*r(390,cc,ck) - cm(9)*r(391,cc,ck) + cm(21)*r(148,cc,ck)
-            res(253,cc+ncb*(ck-1)) = r(392,cc,ck) + cm(8)*r(393,cc,ck) - cm(20)*r(151,cc,ck)
-            res(254,cc+ncb*(ck-1)) = -r(394,cc,ck) - cm(8)*r(395,cc,ck) + cm(20)*r(154,cc,ck)
-            res(255,cc+ncb*(ck-1)) = -cm(2)*r(396,cc,ck) - cm(9)*r(397,cc,ck) + cm(21)*r(157,cc,ck)
-            res(256,cc+ncb*(ck-1)) = r(398,cc,ck) + cm(8)*r(399,cc,ck) - cm(20)*r(160,cc,ck)
+            vs(1:476) = v(1:476,cc,ck)
+            vs(477) = vs(342) + vs(449)
+            vs(478) = vs(8) + vs(201)
+            vs(479) = vs(9) + vs(202)
+            vs(480) = vs(10) + vs(203)
+            vs(481) = vs(11) + vs(204)
+            vs(482) = vs(12) + vs(205)
+            vs(483) = vs(41) + vs(340)
+            vs(484) = vs(42) + vs(341)
+            vs(485) = vs(45) + vs(343)
+            vs(486) = vs(46) + vs(344)
+            vs(487) = vs(53) + (1.0_dp/3.0_dp)*vs(421)
+            vs(488) = vs(159) - vs(179)
+            vs(489) = vs(172) + vs(373)
+            vs(490) = vs(173) + vs(374)
+            vs(491) = vs(174) + vs(375)
+            vs(492) = vs(175) + vs(376)
+            vs(493) = vs(176) + vs(377)
+            vs(494) = vs(192) + vs(381)
+            vs(495) = vs(193) + vs(382)
+            vs(496) = vs(194) + vs(383)
+            vs(497) = vs(195) + vs(384)
+            vs(498) = vs(196) + vs(385)
+            vs(499) = vs(275) + (1.0_dp/3.0_dp)*vs(465)
+            vs(500) = vs(287) + (1.0_dp/3.0_dp)*vs(469)
+            cw(1) = vs(304)
+            cw(2) = vs(398)
+            cw(3) = cm(2)*vs(300)
+            cw(4) = vs(305)
+            cw(5) = vs(399)
+            cw(6) = vs(306) + vs(437)
+            cw(7) = cm(2)*vs(397)
+            cw(8) = vs(400)
+            cw(9) = cm(2)*vs(301)
+            cw(10) = vs(306)
+            cw(11) = cm(3)*vs(299)
+            cw(12) = cm(2)*vs(302)
+            cw(13) = vs(307)
+            cw(14) = vs(401)
+            cw(15) = cm(2)*vs(303)
+            cw(16) = vs(308)
+            cw(17) = vs(249)
+            cw(18) = cm(4)*vs(316)
+            cw(19) = vs(133) + vs(358)
+            cw(20) = cm(4)*vs(406)
+            cw(21) = cm(2)*vs(218)
+            cw(22) = cm(5)*vs(312)
+            cw(23) = vs(250)
+            cw(24) = cm(4)*vs(317)
+            cw(25) = vs(134) + vs(359)
+            cw(26) = cm(4)*vs(407)
+            cw(27) = vs(251) + (1.0_dp/3.0_dp)*vs(457)
+            cw(28) = cm(4)*(vs(318) + vs(441))
+            cw(29) = cm(2)*(vs(132) + vs(357))
+            cw(30) = cm(5)*vs(405)
+            cw(31) = vs(135) + vs(360)
+            cw(32) = cm(4)*vs(408)
+            cw(33) = cm(2)*vs(219)
+            cw(34) = cm(5)*vs(313)
+            cw(35) = vs(252)
+            cw(36) = cm(3)*vs(217)
+            cw(37) = cm(4)*vs(318)
+            cw(38) = cm(6)*vs(311)
+            cw(39) = cm(2)*vs(220)
+            cw(40) = cm(5)*vs(314)
+            cw(41) = vs(253)
+            cw(42) = cm(4)*vs(319)
+            cw(43) = vs(136) + vs(361)
+            cw(44) = cm(4)*vs(409)
+            cw(45) = cm(2)*vs(221)
+            cw(46) = cm(5)*vs(315)
+            cw(47) = vs(254)
+            cw(48) = cm(4)*vs(320)
+            cw(49) = cm(2)*vs(122)
+            cw(50) = vs(133)
+            cw(51) = cm(3)*vs(86)
+            cw(52) = cm(2)*vs(123)
+            cw(53) = cm(2)*(vs(125) + vs(357))
+            cw(54) = vs(259)
+            cw(55) = vs(134)
+            cw(56) = cm(3)*vs(87)
+            cw(57) = cm(2)*vs(124)
+            cw(58) = cm(7)*vs(85)
+            cw(59) = vs(135)
+            cw(60) = cm(3)*vs(88)
+            cw(61) = cm(2)*vs(126)
+            cw(62) = vs(136)
+            cw(63) = cm(3)*vs(89)
+            cw(64) = cm(2)*vs(127)
+            cw(65) = vs(117)
+            cw(66) = cm(8)*vs(316)
+            cw(67) = vs(255)
+            cw(68) = cm(8)*vs(406)
+            cw(69) = cm(2)*vs(128)
+            cw(70) = cm(9)*vs(312)
+            cw(71) = vs(118)
+            cw(72) = cm(8)*vs(317)
+            cw(73) = vs(256)
+            cw(74) = cm(8)*vs(407)
+            cw(75) = vs(119) + vs(362)
+            cw(76) = cm(8)*(vs(318) + vs(441))
+            cw(77) = cm(2)*vs(222)
+            cw(78) = cm(9)*vs(405)
+            cw(79) = vs(257)
+            cw(80) = cm(8)*vs(408)
+            cw(81) = cm(2)*vs(129)
+            cw(82) = cm(9)*vs(313)
+            cw(83) = vs(119)
+            cw(84) = cm(3)*vs(90)
+            cw(85) = cm(8)*vs(318)
+            cw(86) = cm(10)*vs(311)
+            cw(87) = cm(2)*vs(130)
+            cw(88) = cm(9)*vs(314)
+            cw(89) = vs(120)
+            cw(90) = cm(8)*vs(319)
+            cw(91) = vs(258)
+            cw(92) = cm(8)*vs(409)
+            cw(93) = cm(2)*vs(131)
+            cw(94) = cm(9)*vs(315)
+            cw(95) = vs(121)
+            cw(96) = cm(8)*vs(320)
+            cw(97) = vs(261)
+            cw(98) = cm(4)*vs(328)
+            cw(99) = vs(153) + vs(366)
+            cw(100) = cm(4)*vs(414)
+            cw(101) = cm(2)*vs(226)
+            cw(102) = cm(5)*vs(324)
+            cw(103) = vs(262)
+            cw(104) = cm(4)*vs(329)
+            cw(105) = vs(154) + vs(367)
+            cw(106) = cm(4)*vs(415)
+            cw(107) = vs(263) + (1.0_dp/3.0_dp)*vs(461)
+            cw(108) = cm(4)*(vs(330) + vs(445))
+            cw(109) = cm(2)*(vs(152) + vs(365))
+            cw(110) = cm(5)*vs(413)
+            cw(111) = vs(155) + vs(368)
+            cw(112) = cm(4)*vs(416)
+            cw(113) = cm(2)*vs(227)
+            cw(114) = cm(5)*vs(325)
+            cw(115) = vs(264)
+            cw(116) = cm(3)*vs(225)
+            cw(117) = cm(4)*vs(330)
+            cw(118) = cm(6)*vs(323)
+            cw(119) = cm(2)*vs(228)
+            cw(120) = cm(5)*vs(326)
+            cw(121) = vs(265)
+            cw(122) = cm(4)*vs(331)
+            cw(123) = vs(156) + vs(369)
+            cw(124) = cm(4)*vs(417)
+            cw(125) = cm(2)*vs(229)
+            cw(126) = cm(5)*vs(327)
+            cw(127) = vs(266)
+            cw(128) = cm(4)*vs(332)
+            cw(129) = vs(207) + vs(483)
+            cw(130) = cm(4)*(vs(273) - vs(285))
+            cw(131) = cm(11)*vs(352)
+            cw(132) = vs(54) + (1.0_dp/3.0_dp)*vs(390) + (1.0_dp/3.0_dp)*vs(422)
+            cw(133) = cm(4)*(vs(490) - vs(495))
+            cw(134) = cm(11)*vs(430)
+            cw(135) = cm(2)*(vs(336) + vs(479))
+            cw(136) = cm(5)*(vs(234) - vs(242))
+            cw(137) = cm(12)*vs(348)
+            cw(138) = vs(208) + vs(484)
+            cw(139) = cm(4)*(vs(274) - vs(286))
+            cw(140) = cm(11)*vs(353)
+            cw(141) = vs(55) + (1.0_dp/3.0_dp)*vs(391) + (1.0_dp/3.0_dp)*vs(423)
+            cw(142) = cm(4)*(vs(491) - vs(496))
+            cw(143) = cm(11)*vs(431)
+            cw(144) = vs(43) + 2.0_dp*vs(197) + (1.0_dp/3.0_dp)*vs(473) + (1.0_dp/3.0_dp)*vs(477)
+            cw(145) = cm(4)*(vs(499) - vs(500))
+            cw(146) = cm(11)*(vs(354) + vs(453))
+            cw(147) = cm(2)*((1.0_dp/3.0_dp)*vs(389) + vs(487))
+            cw(148) = cm(5)*(vs(489) - vs(494))
+            cw(149) = cm(12)*vs(429)
+            cw(150) = vs(56) + (1.0_dp/3.0_dp)*vs(392) + (1.0_dp/3.0_dp)*vs(424)
+            cw(151) = cm(4)*(vs(492) - vs(497))
+            cw(152) = cm(11)*vs(432)
+            cw(153) = cm(2)*(vs(337) + vs(480))
+            cw(154) = cm(5)*(vs(235) - vs(243))
+            cw(155) = cm(12)*vs(349)
+            cw(156) = vs(44) + vs(198) + vs(342)
+            cw(157) = cm(3)*(vs(335) + vs(478))
+            cw(158) = cm(4)*(vs(276) - vs(288))
+            cw(159) = cm(6)*(vs(233) - vs(241))
+            cw(160) = cm(11)*vs(354)
+            cw(161) = cm(13)*vs(347)
+            cw(162) = cm(2)*(vs(338) + vs(481))
+            cw(163) = cm(5)*(vs(236) - vs(244))
+            cw(164) = cm(12)*vs(350)
+            cw(165) = vs(209) + vs(485)
+            cw(166) = cm(4)*(vs(277) - vs(289))
+            cw(167) = cm(11)*vs(355)
+            cw(168) = vs(57) + (1.0_dp/3.0_dp)*vs(393) + (1.0_dp/3.0_dp)*vs(425)
+            cw(169) = cm(4)*(vs(493) - vs(498))
+            cw(170) = cm(11)*vs(433)
+            cw(171) = cm(2)*(vs(339) + vs(482))
+            cw(172) = cm(5)*(vs(237) - vs(245))
+            cw(173) = cm(12)*vs(351)
+            cw(174) = vs(210) + vs(486)
+            cw(175) = cm(4)*(vs(278) - vs(290))
+            cw(176) = cm(11)*vs(356)
+            cw(177) = cm(2)*vs(65)
+            cw(178) = cm(5)*vs(162)
+            cw(179) = cm(2)*vs(479)
+            cw(180) = cm(5)*vs(234)
+            cw(181) = vs(54)
+            cw(182) = cm(3)*vs(60)
+            cw(183) = cm(4)*vs(173)
+            cw(184) = cm(6)*vs(102)
+            cw(185) = cm(2)*vs(66)
+            cw(186) = cm(5)*vs(163)
+            cw(187) = cm(2)*vs(480)
+            cw(188) = cm(5)*vs(235)
+            cw(189) = cm(2)*(vs(84) + (1.0_dp/3.0_dp)*vs(389))
+            cw(190) = cm(5)*(vs(165) + vs(373))
+            cw(191) = vs(51) + vs(199)
+            cw(192) = cm(3)*vs(478)
+            cw(193) = cm(4)*vs(283)
+            cw(194) = cm(6)*vs(233)
+            cw(195) = cm(2)*vs(481)
+            cw(196) = cm(5)*vs(236)
+            cw(197) = vs(55)
+            cw(198) = cm(3)*vs(61)
+            cw(199) = cm(4)*vs(174)
+            cw(200) = cm(6)*vs(103)
+            cw(201) = cm(2)*vs(84)
+            cw(202) = cm(5)*vs(164)
+            cw(203) = cm(7)*vs(59)
+            cw(204) = cm(14)*vs(101)
+            cw(205) = vs(56)
+            cw(206) = cm(3)*vs(62)
+            cw(207) = cm(4)*vs(175)
+            cw(208) = cm(6)*vs(104)
+            cw(209) = cm(2)*vs(67)
+            cw(210) = cm(5)*vs(166)
+            cw(211) = cm(2)*vs(482)
+            cw(212) = cm(5)*vs(237)
+            cw(213) = vs(57)
+            cw(214) = cm(3)*vs(63)
+            cw(215) = cm(4)*vs(176)
+            cw(216) = cm(6)*vs(105)
+            cw(217) = cm(2)*vs(68)
+            cw(218) = cm(5)*vs(167)
+            cw(219) = vs(74)
+            cw(220) = cm(4)*vs(157)
+            cw(221) = cm(8)*vs(285)
+            cw(222) = cm(15)*vs(352)
+            cw(223) = vs(47) + vs(211)
+            cw(224) = cm(4)*vs(279)
+            cw(225) = cm(8)*vs(495)
+            cw(226) = cm(15)*vs(430)
+            cw(227) = cm(2)*vs(69)
+            cw(228) = cm(5)*vs(168)
+            cw(229) = cm(9)*vs(242)
+            cw(230) = cm(16)*vs(348)
+            cw(231) = vs(75)
+            cw(232) = cm(4)*vs(158)
+            cw(233) = cm(8)*vs(286)
+            cw(234) = cm(15)*vs(353)
+            cw(235) = vs(48) + vs(212)
+            cw(236) = cm(4)*vs(280)
+            cw(237) = cm(8)*vs(496)
+            cw(238) = cm(15)*vs(431)
+            cw(239) = vs(76) + (1.0_dp/3.0_dp)*vs(394)
+            cw(240) = cm(4)*(vs(159) + vs(378))
+            cw(241) = cm(8)*vs(500)
+            cw(242) = cm(15)*(vs(354) + vs(453))
+            cw(243) = cm(2)*(vs(13) + vs(206))
+            cw(244) = cm(5)*vs(238)
+            cw(245) = cm(9)*vs(494)
+            cw(246) = cm(16)*vs(429)
+            cw(247) = vs(49) + vs(213)
+            cw(248) = cm(4)*vs(281)
+            cw(249) = cm(8)*vs(497)
+            cw(250) = cm(15)*vs(432)
+            cw(251) = cm(2)*vs(70)
+            cw(252) = cm(5)*vs(169)
+            cw(253) = cm(9)*vs(243)
+            cw(254) = cm(16)*vs(349)
+            cw(255) = vs(77)
+            cw(256) = cm(3)*vs(64)
+            cw(257) = cm(4)*vs(159)
+            cw(258) = cm(6)*vs(106)
+            cw(259) = cm(8)*vs(288)
+            cw(260) = cm(10)*vs(241)
+            cw(261) = cm(15)*vs(354)
+            cw(262) = cm(17)*vs(347)
+            cw(263) = cm(2)*vs(71)
+            cw(264) = cm(5)*vs(170)
+            cw(265) = cm(9)*vs(244)
+            cw(266) = cm(16)*vs(350)
+            cw(267) = vs(78)
+            cw(268) = cm(4)*vs(160)
+            cw(269) = cm(8)*vs(289)
+            cw(270) = cm(15)*vs(355)
+            cw(271) = vs(50) + vs(214)
+            cw(272) = cm(4)*vs(282)
+            cw(273) = cm(8)*vs(498)
+            cw(274) = cm(15)*vs(433)
+            cw(275) = cm(2)*vs(72)
+            cw(276) = cm(5)*vs(171)
+            cw(277) = cm(9)*vs(245)
+            cw(278) = cm(16)*vs(351)
+            cw(279) = vs(79)
+            cw(280) = cm(4)*vs(161)
+            cw(281) = cm(8)*vs(290)
+            cw(282) = cm(15)*vs(356)
+            cw(283) = cm(2)*vs(142)
+            cw(284) = vs(153)
+            cw(285) = cm(3)*vs(94)
+            cw(286) = cm(2)*vs(143)
+            cw(287) = cm(2)*(vs(145) + vs(365))
+            cw(288) = vs(271)
+            cw(289) = vs(154)
+            cw(290) = cm(3)*vs(95)
+            cw(291) = cm(2)*vs(144)
+            cw(292) = cm(7)*vs(93)
+            cw(293) = vs(155)
+            cw(294) = cm(3)*vs(96)
+            cw(295) = cm(2)*vs(146)
+            cw(296) = vs(156)
+            cw(297) = cm(3)*vs(97)
+            cw(298) = cm(2)*vs(147)
+            cw(299) = cm(5)*vs(182)
+            cw(300) = cm(5)*vs(242)
+            cw(301) = cm(4)*vs(193)
+            cw(302) = cm(6)*vs(110)
+            cw(303) = cm(5)*vs(183)
+            cw(304) = cm(5)*vs(243)
+            cw(305) = cm(5)*(vs(185) + vs(381))
+            cw(306) = cm(4)*vs(295)
+            cw(307) = cm(6)*vs(241)
+            cw(308) = cm(5)*vs(244)
+            cw(309) = cm(4)*vs(194)
+            cw(310) = cm(6)*vs(111)
+            cw(311) = cm(5)*vs(184)
+            cw(312) = cm(14)*vs(109)
+            cw(313) = cm(4)*vs(195)
+            cw(314) = cm(6)*vs(112)
+            cw(315) = cm(5)*vs(186)
+            cw(316) = cm(5)*vs(245)
+            cw(317) = cm(4)*vs(196)
+            cw(318) = cm(6)*vs(113)
+            cw(319) = cm(5)*vs(187)
+            cw(320) = vs(483)
+            cw(321) = cm(3)*vs(20)
+            cw(322) = vs(54) + vs(422)
+            cw(323) = cm(2)*(vs(9) + (1.0_dp/3.0_dp)*vs(336))
+            cw(324) = cm(7)*vs(15)
+            cw(325) = vs(484)
+            cw(326) = cm(3)*vs(21)
+            cw(327) = vs(55) + vs(423)
+            cw(328) = vs(44) + vs(199) + vs(477)
+            cw(329) = cm(3)*(vs(7) + vs(201))
+            cw(330) = cm(2)*vs(487)
+            cw(331) = vs(56) + vs(424)
+            cw(332) = cm(2)*(vs(10) + (1.0_dp/3.0_dp)*vs(337))
+            cw(333) = cm(7)*vs(16)
+            cw(334) = vs(43) + (1.0_dp/3.0_dp)*vs(342)
+            cw(335) = cm(3)*(vs(6) + (1.0_dp/6.0_dp)*vs(335))
+            cw(336) = cm(18)*vs(14)
+            cw(337) = cm(2)*(vs(11) + (1.0_dp/3.0_dp)*vs(338))
+            cw(338) = cm(7)*vs(17)
+            cw(339) = vs(485)
+            cw(340) = cm(3)*vs(22)
+            cw(341) = vs(57) + vs(425)
+            cw(342) = cm(2)*(vs(12) + (1.0_dp/3.0_dp)*vs(339))
+            cw(343) = cm(7)*vs(18)
+            cw(344) = vs(486)
+            cw(345) = cm(3)*vs(23)
+            cw(346) = cm(2)*vs(29)
+            cw(347) = cm(9)*vs(182)
+            cw(348) = vs(47)
+            cw(349) = cm(3)*vs(24)
+            cw(350) = cm(8)*vs(193)
+            cw(351) = cm(10)*vs(110)
+            cw(352) = cm(2)*vs(30)
+            cw(353) = cm(9)*vs(183)
+            cw(354) = cm(2)*(vs(32) + vs(206))
+            cw(355) = cm(9)*(vs(185) + vs(381))
+            cw(356) = vs(58)
+            cw(357) = cm(8)*vs(295)
+            cw(358) = vs(48)
+            cw(359) = cm(3)*vs(25)
+            cw(360) = cm(8)*vs(194)
+            cw(361) = cm(10)*vs(111)
+            cw(362) = cm(2)*vs(31)
+            cw(363) = cm(7)*vs(19)
+            cw(364) = cm(9)*vs(184)
+            cw(365) = cm(19)*vs(109)
+            cw(366) = vs(49)
+            cw(367) = cm(3)*vs(26)
+            cw(368) = cm(8)*vs(195)
+            cw(369) = cm(10)*vs(112)
+            cw(370) = cm(2)*vs(33)
+            cw(371) = cm(9)*vs(186)
+            cw(372) = vs(50)
+            cw(373) = cm(3)*vs(27)
+            cw(374) = cm(8)*vs(196)
+            cw(375) = cm(10)*vs(113)
+            cw(376) = cm(2)*vs(34)
+            cw(377) = cm(9)*vs(187)
+            cw(378) = vs(137)
+            cw(379) = cm(8)*vs(328)
+            cw(380) = vs(267)
+            cw(381) = cm(8)*vs(414)
+            cw(382) = cm(2)*vs(148)
+            cw(383) = cm(9)*vs(324)
+            cw(384) = vs(138)
+            cw(385) = cm(8)*vs(329)
+            cw(386) = vs(268)
+            cw(387) = cm(8)*vs(415)
+            cw(388) = vs(139) + vs(370)
+            cw(389) = cm(8)*(vs(330) + vs(445))
+            cw(390) = cm(2)*vs(230)
+            cw(391) = cm(9)*vs(413)
+            cw(392) = vs(269)
+            cw(393) = cm(8)*vs(416)
+            cw(394) = cm(2)*vs(149)
+            cw(395) = cm(9)*vs(325)
+            cw(396) = vs(139)
+            cw(397) = cm(3)*vs(98)
+            cw(398) = cm(8)*vs(330)
+            cw(399) = cm(10)*vs(323)
+            cw(400) = cm(2)*vs(150)
+            cw(401) = cm(9)*vs(326)
+            cw(402) = vs(140)
+            cw(403) = cm(8)*vs(331)
+            cw(404) = vs(270)
+            cw(405) = cm(8)*vs(417)
+            cw(406) = cm(2)*vs(151)
+            cw(407) = cm(9)*vs(327)
+            cw(408) = vs(141)
+            cw(409) = cm(8)*vs(332)
+            cw(410) = cm(4)*vs(177)
+            cw(411) = cm(8)*vs(273)
+            cw(412) = cm(4)*vs(291)
+            cw(413) = cm(8)*vs(490)
+            cw(414) = cm(5)*vs(188)
+            cw(415) = cm(9)*vs(234)
+            cw(416) = cm(4)*vs(178)
+            cw(417) = cm(8)*vs(274)
+            cw(418) = cm(4)*vs(292)
+            cw(419) = cm(8)*vs(491)
+            cw(420) = cm(4)*(vs(179) + vs(386))
+            cw(421) = cm(8)*vs(499)
+            cw(422) = cm(5)*vs(246)
+            cw(423) = cm(9)*vs(489)
+            cw(424) = cm(4)*vs(293)
+            cw(425) = cm(8)*vs(492)
+            cw(426) = cm(5)*vs(189)
+            cw(427) = cm(9)*vs(235)
+            cw(428) = cm(4)*vs(179)
+            cw(429) = cm(6)*vs(114)
+            cw(430) = cm(8)*vs(276)
+            cw(431) = cm(10)*vs(233)
+            cw(432) = cm(5)*vs(190)
+            cw(433) = cm(9)*vs(236)
+            cw(434) = cm(4)*vs(180)
+            cw(435) = cm(8)*vs(277)
+            cw(436) = cm(4)*vs(294)
+            cw(437) = cm(8)*vs(493)
+            cw(438) = cm(5)*vs(191)
+            cw(439) = cm(9)*vs(237)
+            cw(440) = cm(4)*vs(181)
+            cw(441) = cm(8)*vs(278)
+            cw(442) = cm(9)*vs(162)
+            cw(443) = cm(8)*vs(173)
+            cw(444) = cm(10)*vs(102)
+            cw(445) = cm(9)*vs(163)
+            cw(446) = cm(9)*(vs(165) + vs(373))
+            cw(447) = cm(8)*vs(283)
+            cw(448) = cm(8)*vs(174)
+            cw(449) = cm(10)*vs(103)
+            cw(450) = cm(9)*vs(164)
+            cw(451) = cm(19)*vs(101)
+            cw(452) = cm(8)*vs(175)
+            cw(453) = cm(10)*vs(104)
+            cw(454) = cm(9)*vs(166)
+            cw(455) = cm(8)*vs(176)
+            cw(456) = cm(10)*vs(105)
+            cw(457) = cm(9)*vs(167)
+            cw(458) = vs(1) + vs(340)
+            cw(459) = cm(8)*(vs(157) - vs(177))
+            cw(460) = cm(20)*vs(352)
+            cw(461) = vs(80) + vs(422)
+            cw(462) = cm(8)*(vs(279) - vs(291))
+            cw(463) = cm(20)*vs(430)
+            cw(464) = cm(2)*(vs(35) + vs(336))
+            cw(465) = cm(9)*(vs(168) - vs(188))
+            cw(466) = cm(21)*vs(348)
+            cw(467) = vs(2) + vs(341)
+            cw(468) = cm(8)*(vs(158) - vs(178))
+            cw(469) = cm(20)*vs(353)
+            cw(470) = vs(81) + vs(423)
+            cw(471) = cm(8)*(vs(280) - vs(292))
+            cw(472) = cm(20)*vs(431)
+            cw(473) = vs(3) + vs(215) + vs(477)
+            cw(474) = cm(8)*(vs(378) - vs(386) + vs(488))
+            cw(475) = cm(20)*(vs(354) + vs(453))
+            cw(476) = cm(2)*(vs(73) + vs(421))
+            cw(477) = cm(9)*(vs(238) - vs(246))
+            cw(478) = cm(21)*vs(429)
+            cw(479) = vs(82) + vs(424)
+            cw(480) = cm(8)*(vs(281) - vs(293))
+            cw(481) = cm(20)*vs(432)
+            cw(482) = cm(2)*(vs(36) + vs(337))
+            cw(483) = cm(9)*(vs(169) - vs(189))
+            cw(484) = cm(21)*vs(349)
+            cw(485) = vs(3) + vs(342)
+            cw(486) = cm(3)*(vs(28) + vs(335))
+            cw(487) = cm(8)*vs(488)
+            cw(488) = cm(10)*(vs(106) - vs(114))
+            cw(489) = cm(20)*vs(354)
+            cw(490) = cm(22)*vs(347)
+            cw(491) = cm(2)*(vs(37) + vs(338))
+            cw(492) = cm(9)*(vs(170) - vs(190))
+            cw(493) = cm(21)*vs(350)
+            cw(494) = vs(4) + vs(343)
+            cw(495) = cm(8)*(vs(160) - vs(180))
+            cw(496) = cm(20)*vs(355)
+            cw(497) = vs(83) + (1.0_dp/3.0_dp)*vs(425)
+            cw(498) = cm(8)*(vs(282) - vs(294))
+            cw(499) = cm(20)*vs(433)
+            cw(500) = cm(2)*(vs(38) + (1.0_dp/3.0_dp)*vs(339))
+            cw(501) = cm(9)*(vs(171) - vs(191))
+            cw(502) = cm(21)*vs(351)
+            cw(503) = vs(5) + (1.0_dp/3.0_dp)*vs(344)
+            cw(504) = cm(8)*(vs(161) - vs(181))
+            cw(505) = cm(20)*vs(356)
+            cw(506) = cw(191) + cw(192)
+            cw(507) = cw(243) + cw(246)
+            cw(508) = cw(256) + cw(356)
+            cw(509) = cw(29) + cw(30)
+            cw(510) = cw(36) + cw(54)
+            cw(511) = cw(77) - cw(78)
+            cw(512) = cw(109) - cw(110)
+            cw(513) = cw(116) + cw(288)
+            cw(514) = cw(147) + (-1.0_dp/3.0_dp)*cw(148)
+            cw(515) = cw(149) + (-3.0_dp)*cw(514)
+            cw(516) = cw(181) + cw(182)
+            cw(517) = cw(193) + cw(194)
+            cw(518) = cw(197) + cw(198)
+            cw(519) = cw(201) + (1.0_dp/3.0_dp)*cw(203)
+            cw(520) = cw(203) + 3.0_dp*cw(330)
+            cw(521) = cw(205) + cw(206)
+            cw(522) = cw(213) + cw(214)
+            cw(523) = cw(219) + cw(222)
+            cw(524) = cw(223) + cw(226)
+            cw(525) = cw(227) - cw(229)
+            cw(526) = cw(227) + cw(415)
+            cw(527) = cw(231) + cw(234)
+            cw(528) = cw(235) + cw(238)
+            cw(529) = cw(239) + (1.0_dp/3.0_dp)*cw(242)
+            cw(530) = cw(244) + cw(245)
+            cw(531) = cw(247) + cw(250)
+            cw(532) = cw(251) - cw(253)
+            cw(533) = cw(251) + cw(427)
+            cw(534) = cw(255) + cw(256)
+            cw(535) = cw(260) + cw(357)
+            cw(536) = cw(261) + cw(262)
+            cw(537) = cw(263) - cw(265)
+            cw(538) = cw(263) + cw(433)
+            cw(539) = cw(267) + cw(270)
+            cw(540) = cw(271) + cw(274)
+            cw(541) = cw(275) - cw(277)
+            cw(542) = cw(275) + cw(439)
+            cw(543) = cw(279) + cw(282)
+            cw(544) = cw(306) + cw(307)
+            cw(545) = cw(348) + cw(349)
+            cw(546) = cw(358) + cw(359)
+            cw(547) = cw(362) + (1.0_dp/3.0_dp)*cw(363)
+            cw(548) = cw(366) + cw(367)
+            cw(549) = cw(372) + cw(373)
+            cw(550) = cw(390) + cw(391)
+            cw(551) = cw(422) + cw(423)
+            cw(552) = cw(431) + cw(447)
+            cw(553) = cw(476) + cw(477)
+            cw(554) = cw(478) - cw(553)
+            cw(555) = cw(506) - cw(517)
+            cw(556) = cw(506) + cw(544)
+            cw(557) = cw(507) - cw(530)
+            cw(558) = cw(507) + cw(551)
+            cw(559) = cw(508) - cw(535)
+            cw(560) = cw(508) + cw(552)
+            cw(561) = cw(534) + cw(536)
+            res(1,cc,ck) = cw(1)
+            res(2,cc,ck) = -cw(2)
+            res(3,cc,ck) = -cw(3)
+            res(4,cc,ck) = cw(4)
+            res(5,cc,ck) = -cw(5)
+            res(6,cc,ck) = cw(6)
+            res(7,cc,ck) = cw(7)
+            res(8,cc,ck) = -cw(8)
+            res(9,cc,ck) = -cw(9)
+            res(10,cc,ck) = cw(7)
+            res(11,cc,ck) = cw(10) + cw(11)
+            res(12,cc,ck) = -cw(12)
+            res(13,cc,ck) = cw(13)
+            res(14,cc,ck) = -cw(14)
+            res(15,cc,ck) = -cw(15)
+            res(16,cc,ck) = cw(16)
+            res(17,cc,ck) = cw(17) + cw(18)
+            res(18,cc,ck) = -cw(19) - cw(20)
+            res(19,cc,ck) = -cw(21) - cw(22)
+            res(20,cc,ck) = cw(23) + cw(24)
+            res(21,cc,ck) = -cw(25) - cw(26)
+            res(22,cc,ck) = 3.0_dp*cw(27) + cw(28)
+            res(23,cc,ck) = cw(509)
+            res(24,cc,ck) = -cw(31) - cw(32)
+            res(25,cc,ck) = -cw(33) - cw(34)
+            res(26,cc,ck) = cw(509)
+            res(27,cc,ck) = cw(35) + cw(36) + cw(37) + cw(38)
+            res(28,cc,ck) = -cw(39) - cw(40)
+            res(29,cc,ck) = cw(41) + cw(42)
+            res(30,cc,ck) = -cw(43) - cw(44)
+            res(31,cc,ck) = -cw(45) - cw(46)
+            res(32,cc,ck) = cw(47) + cw(48)
+            res(33,cc,ck) = cw(49)
+            res(34,cc,ck) = -cw(21)
+            res(35,cc,ck) = -cw(50) - cw(51)
+            res(36,cc,ck) = cw(52)
+            res(37,cc,ck) = -cw(33)
+            res(38,cc,ck) = cw(53)
+            res(39,cc,ck) = cw(510)
+            res(40,cc,ck) = -cw(39)
+            res(41,cc,ck) = -cw(55) - cw(56)
+            res(42,cc,ck) = cw(510)
+            res(43,cc,ck) = 3.0_dp*cw(57) + cw(58)
+            res(44,cc,ck) = -cw(59) - cw(60)
+            res(45,cc,ck) = cw(61)
+            res(46,cc,ck) = -cw(45)
+            res(47,cc,ck) = -cw(62) - cw(63)
+            res(48,cc,ck) = cw(64)
+            res(49,cc,ck) = -cw(65) + cw(66)
+            res(50,cc,ck) = cw(67) - cw(68)
+            res(51,cc,ck) = cw(69) - cw(70)
+            res(52,cc,ck) = -cw(71) + cw(72)
+            res(53,cc,ck) = cw(73) - cw(74)
+            res(54,cc,ck) = -cw(75) + cw(76)
+            res(55,cc,ck) = -cw(511)
+            res(56,cc,ck) = cw(79) - cw(80)
+            res(57,cc,ck) = cw(81) - cw(82)
+            res(58,cc,ck) = -cw(511)
+            res(59,cc,ck) = -cw(83) - cw(84) + cw(85) + cw(86)
+            res(60,cc,ck) = cw(87) - cw(88)
+            res(61,cc,ck) = -cw(89) + cw(90)
+            res(62,cc,ck) = cw(91) - cw(92)
+            res(63,cc,ck) = cw(93) - cw(94)
+            res(64,cc,ck) = -cw(95) + cw(96)
+            res(65,cc,ck) = cw(97) - cw(98)
+            res(66,cc,ck) = -cw(99) + cw(100)
+            res(67,cc,ck) = -cw(101) + cw(102)
+            res(68,cc,ck) = cw(103) - cw(104)
+            res(69,cc,ck) = -cw(105) + cw(106)
+            res(70,cc,ck) = 3.0_dp*cw(107) - cw(108)
+            res(71,cc,ck) = cw(512)
+            res(72,cc,ck) = -cw(111) + cw(112)
+            res(73,cc,ck) = -cw(113) + cw(114)
+            res(74,cc,ck) = cw(512)
+            res(75,cc,ck) = cw(115) + cw(116) - cw(117) - cw(118)
+            res(76,cc,ck) = -cw(119) + cw(120)
+            res(77,cc,ck) = cw(121) - cw(122)
+            res(78,cc,ck) = -cw(123) + cw(124)
+            res(79,cc,ck) = -cw(125) + cw(126)
+            res(80,cc,ck) = cw(127) - cw(128)
+            res(81,cc,ck) = cw(129) - cw(130) - cw(131)
+            res(82,cc,ck) = (-3.0_dp)*cw(132) + cw(133) + cw(134)
+            res(83,cc,ck) = -cw(135) + cw(136) + cw(137)
+            res(84,cc,ck) = cw(138) - cw(139) - cw(140)
+            res(85,cc,ck) = (-3.0_dp)*cw(141) + cw(142) + cw(143)
+            res(86,cc,ck) = 3.0_dp*cw(144) + (-3.0_dp)*cw(145) - cw(146)
+            res(87,cc,ck) = -cw(515)
+            res(88,cc,ck) = (-3.0_dp)*cw(150) + cw(151) + cw(152)
+            res(89,cc,ck) = -cw(153) + cw(154) + cw(155)
+            res(90,cc,ck) = -cw(515)
+            res(91,cc,ck) = cw(156) + cw(157) - cw(158) - cw(159) - cw(160) - cw(161)
+            res(92,cc,ck) = -cw(162) + cw(163) + cw(164)
+            res(93,cc,ck) = cw(165) - cw(166) - cw(167)
+            res(94,cc,ck) = (-3.0_dp)*cw(168) + cw(169) + cw(170)
+            res(95,cc,ck) = -cw(171) + cw(172) + cw(173)
+            res(96,cc,ck) = cw(174) - cw(175) - cw(176)
+            res(97,cc,ck) = cw(177) - cw(178)
+            res(98,cc,ck) = -cw(179) + cw(180)
+            res(99,cc,ck) = cw(183) + cw(184) - cw(516)
+            res(100,cc,ck) = cw(185) - cw(186)
+            res(101,cc,ck) = -cw(187) + cw(188)
+            res(102,cc,ck) = 3.0_dp*cw(189) - cw(190)
+            res(103,cc,ck) = cw(555)
+            res(104,cc,ck) = -cw(195) + cw(196)
+            res(105,cc,ck) = cw(199) + cw(200) - cw(518)
+            res(106,cc,ck) = cw(555)
+            res(107,cc,ck) = (-3.0_dp)*cw(202) - cw(204) + 3.0_dp*cw(519)
+            res(108,cc,ck) = cw(207) + cw(208) - cw(521)
+            res(109,cc,ck) = cw(209) - cw(210)
+            res(110,cc,ck) = -cw(211) + cw(212)
+            res(111,cc,ck) = cw(215) + cw(216) - cw(522)
+            res(112,cc,ck) = cw(217) - cw(218)
+            res(113,cc,ck) = cw(220) + cw(221) - cw(523)
+            res(114,cc,ck) = -cw(224) - cw(225) + cw(524)
+            res(115,cc,ck) = -cw(228) + cw(230) + cw(525)
+            res(116,cc,ck) = cw(232) + cw(233) - cw(527)
+            res(117,cc,ck) = -cw(236) - cw(237) + cw(528)
+            res(118,cc,ck) = cw(240) + 3.0_dp*cw(241) + (-3.0_dp)*cw(529)
+            res(119,cc,ck) = -cw(557)
+            res(120,cc,ck) = -cw(248) - cw(249) + cw(531)
+            res(121,cc,ck) = -cw(252) + cw(254) + cw(532)
+            res(122,cc,ck) = -cw(557)
+            res(123,cc,ck) = cw(257) + cw(258) + cw(259) + cw(260) - cw(561)
+            res(124,cc,ck) = -cw(264) + cw(266) + cw(537)
+            res(125,cc,ck) = cw(268) + cw(269) - cw(539)
+            res(126,cc,ck) = -cw(272) - cw(273) + cw(540)
+            res(127,cc,ck) = -cw(276) + cw(278) + cw(541)
+            res(128,cc,ck) = cw(280) + cw(281) - cw(543)
+            res(129,cc,ck) = cw(283)
+            res(130,cc,ck) = -cw(101)
+            res(131,cc,ck) = -cw(284) - cw(285)
+            res(132,cc,ck) = cw(286)
+            res(133,cc,ck) = -cw(113)
+            res(134,cc,ck) = cw(287)
+            res(135,cc,ck) = cw(513)
+            res(136,cc,ck) = -cw(119)
+            res(137,cc,ck) = -cw(289) - cw(290)
+            res(138,cc,ck) = cw(513)
+            res(139,cc,ck) = 3.0_dp*cw(291) + cw(292)
+            res(140,cc,ck) = -cw(293) - cw(294)
+            res(141,cc,ck) = cw(295)
+            res(142,cc,ck) = -cw(125)
+            res(143,cc,ck) = -cw(296) - cw(297)
+            res(144,cc,ck) = cw(298)
+            res(145,cc,ck) = cw(177) + cw(299)
+            res(146,cc,ck) = -cw(179) - cw(300)
+            res(147,cc,ck) = -cw(301) - cw(302) - cw(516)
+            res(148,cc,ck) = cw(185) + cw(303)
+            res(149,cc,ck) = -cw(187) - cw(304)
+            res(150,cc,ck) = 3.0_dp*cw(189) + cw(305)
+            res(151,cc,ck) = cw(556)
+            res(152,cc,ck) = -cw(195) - cw(308)
+            res(153,cc,ck) = -cw(309) - cw(310) - cw(518)
+            res(154,cc,ck) = cw(556)
+            res(155,cc,ck) = 3.0_dp*cw(311) + cw(312) + 3.0_dp*cw(519)
+            res(156,cc,ck) = -cw(313) - cw(314) - cw(521)
+            res(157,cc,ck) = cw(209) + cw(315)
+            res(158,cc,ck) = -cw(211) - cw(316)
+            res(159,cc,ck) = -cw(317) - cw(318) - cw(522)
+            res(160,cc,ck) = cw(217) + cw(319)
+            res(161,cc,ck) = cw(320) + cw(321)
+            res(162,cc,ck) = -cw(182) - cw(322)
+            res(163,cc,ck) = (-3.0_dp)*cw(323) - cw(324)
+            res(164,cc,ck) = cw(325) + cw(326)
+            res(165,cc,ck) = -cw(198) - cw(327)
+            res(166,cc,ck) = cw(328) + cw(329)
+            res(167,cc,ck) = cw(520)
+            res(168,cc,ck) = -cw(206) - cw(331)
+            res(169,cc,ck) = (-3.0_dp)*cw(332) - cw(333)
+            res(170,cc,ck) = cw(520)
+            res(171,cc,ck) = 3.0_dp*cw(334) + 6.0_dp*cw(335) + cw(336)
+            res(172,cc,ck) = (-3.0_dp)*cw(337) - cw(338)
+            res(173,cc,ck) = cw(339) + cw(340)
+            res(174,cc,ck) = -cw(214) - cw(341)
+            res(175,cc,ck) = (-3.0_dp)*cw(342) - cw(343)
+            res(176,cc,ck) = cw(344) + cw(345)
+            res(177,cc,ck) = -cw(346) + cw(347)
+            res(178,cc,ck) = cw(525)
+            res(179,cc,ck) = -cw(350) - cw(351) + cw(545)
+            res(180,cc,ck) = -cw(352) + cw(353)
+            res(181,cc,ck) = cw(532)
+            res(182,cc,ck) = -cw(354) + cw(355)
+            res(183,cc,ck) = -cw(559)
+            res(184,cc,ck) = cw(537)
+            res(185,cc,ck) = -cw(360) - cw(361) + cw(546)
+            res(186,cc,ck) = -cw(559)
+            res(187,cc,ck) = 3.0_dp*cw(364) + cw(365) + (-3.0_dp)*cw(547)
+            res(188,cc,ck) = -cw(368) - cw(369) + cw(548)
+            res(189,cc,ck) = -cw(370) + cw(371)
+            res(190,cc,ck) = cw(541)
+            res(191,cc,ck) = -cw(374) - cw(375) + cw(549)
+            res(192,cc,ck) = -cw(376) + cw(377)
+            res(193,cc,ck) = -cw(378) - cw(379)
+            res(194,cc,ck) = cw(380) + cw(381)
+            res(195,cc,ck) = cw(382) + cw(383)
+            res(196,cc,ck) = -cw(384) - cw(385)
+            res(197,cc,ck) = cw(386) + cw(387)
+            res(198,cc,ck) = -cw(388) - cw(389)
+            res(199,cc,ck) = -cw(550)
+            res(200,cc,ck) = cw(392) + cw(393)
+            res(201,cc,ck) = cw(394) + cw(395)
+            res(202,cc,ck) = -cw(550)
+            res(203,cc,ck) = -cw(396) - cw(397) - cw(398) - cw(399)
+            res(204,cc,ck) = cw(400) + cw(401)
+            res(205,cc,ck) = -cw(402) - cw(403)
+            res(206,cc,ck) = cw(404) + cw(405)
+            res(207,cc,ck) = cw(406) + cw(407)
+            res(208,cc,ck) = -cw(408) - cw(409)
+            res(209,cc,ck) = -cw(410) - cw(411) - cw(523)
+            res(210,cc,ck) = cw(412) + cw(413) + cw(524)
+            res(211,cc,ck) = cw(230) + cw(414) + cw(526)
+            res(212,cc,ck) = -cw(416) - cw(417) - cw(527)
+            res(213,cc,ck) = cw(418) + cw(419) + cw(528)
+            res(214,cc,ck) = -cw(420) + (-3.0_dp)*cw(421) + (-3.0_dp)*cw(529)
+            res(215,cc,ck) = -cw(558)
+            res(216,cc,ck) = cw(424) + cw(425) + cw(531)
+            res(217,cc,ck) = cw(254) + cw(426) + cw(533)
+            res(218,cc,ck) = -cw(558)
+            res(219,cc,ck) = -cw(428) - cw(429) - cw(430) - cw(431) - cw(561)
+            res(220,cc,ck) = cw(266) + cw(432) + cw(538)
+            res(221,cc,ck) = -cw(434) - cw(435) - cw(539)
+            res(222,cc,ck) = cw(436) + cw(437) + cw(540)
+            res(223,cc,ck) = cw(278) + cw(438) + cw(542)
+            res(224,cc,ck) = -cw(440) - cw(441) - cw(543)
+            res(225,cc,ck) = -cw(346) - cw(442)
+            res(226,cc,ck) = cw(526)
+            res(227,cc,ck) = cw(443) + cw(444) + cw(545)
+            res(228,cc,ck) = -cw(352) - cw(445)
+            res(229,cc,ck) = cw(533)
+            res(230,cc,ck) = -cw(354) - cw(446)
+            res(231,cc,ck) = -cw(560)
+            res(232,cc,ck) = cw(538)
+            res(233,cc,ck) = cw(448) + cw(449) + cw(546)
+            res(234,cc,ck) = -cw(560)
+            res(235,cc,ck) = (-3.0_dp)*cw(450) - cw(451) + (-3.0_dp)*cw(547)
+            res(236,cc,ck) = cw(452) + cw(453) + cw(548)
+            res(237,cc,ck) = -cw(370) - cw(454)
+            res(238,cc,ck) = cw(542)
+            res(239,cc,ck) = cw(455) + cw(456) + cw(549)
+            res(240,cc,ck) = -cw(376) - cw(457)
+            res(241,cc,ck) = cw(458) + cw(459) - cw(460)
+            res(242,cc,ck) = -cw(461) - cw(462) + cw(463)
+            res(243,cc,ck) = -cw(464) - cw(465) + cw(466)
+            res(244,cc,ck) = cw(467) + cw(468) - cw(469)
+            res(245,cc,ck) = -cw(470) - cw(471) + cw(472)
+            res(246,cc,ck) = cw(473) + cw(474) - cw(475)
+            res(247,cc,ck) = -cw(554)
+            res(248,cc,ck) = -cw(479) - cw(480) + cw(481)
+            res(249,cc,ck) = -cw(482) - cw(483) + cw(484)
+            res(250,cc,ck) = -cw(554)
+            res(251,cc,ck) = cw(485) + cw(486) + cw(487) + cw(488) - cw(489) - cw(490)
+            res(252,cc,ck) = -cw(491) - cw(492) + cw(493)
+            res(253,cc,ck) = cw(494) + cw(495) - cw(496)
+            res(254,cc,ck) = (-3.0_dp)*cw(497) - cw(498) + cw(499)
+            res(255,cc,ck) = (-3.0_dp)*cw(500) - cw(501) + cw(502)
+            res(256,cc,ck) = 3.0_dp*cw(503) + cw(504) - cw(505)
          end do
       end do
    end subroutine rotaxis_LLLL

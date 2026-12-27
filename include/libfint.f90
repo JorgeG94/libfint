@@ -474,6 +474,28 @@ contains
         end do
     end function env_extent
 
+    ! `env_extent` for the two alternate quartet paths, which read nothing of
+    ! env but their own four shells and those shells' atoms.  Walking every
+    ! atom, as env_extent has to for the entry points that sum over nuclei,
+    ! makes each quartet cost something proportional to the molecule.
+    pure function env_extent_quartet(shls, atm, natm, bas, nbas) result(n)
+        integer,     intent(in) :: shls(4)
+        integer(ip), intent(in) :: natm, nbas
+        integer(ip), intent(in) :: atm(0:LIBCINT_ATM_SLOTS*natm - 1)
+        integer(ip), intent(in) :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
+        integer :: n
+        integer :: i, b, np, nc
+        n = LIBCINT_PTR_ENV_START
+        do i = 1, 4
+            b = LIBCINT_BAS_SLOTS*shls(i)
+            np = bas(b + LIBCINT_NPRIM_OF - 1)
+            nc = bas(b + LIBCINT_NCTR_OF - 1)
+            if (bas(b + LIBCINT_KAPPA_OF - 1) == KAPPA_SP_SHELL) nc = 2*nc
+            n = max(n, bas(b + LIBCINT_PTR_EXP - 1) + np, bas(b + LIBCINT_PTR_COEFF - 1) + np*nc, &
+                    atm(LIBCINT_ATM_SLOTS*bas(b + LIBCINT_ATOM_OF - 1) + LIBCINT_PTR_COORD - 1) + 3)
+        end do
+    end function env_extent_quartet
+
     ! `env_extent` for a call that also reads ECP shells.
     !
     ! An ECP row lives in the same `bas` array as the orbital shells but past
@@ -1059,7 +1081,7 @@ contains
             end if
         end do
         n = product(dims)
-        nenv = env_extent(shls, 4, atm, natm, bas, nbas)
+        nenv = env_extent_quartet(fshls, atm, natm, bas, nbas)
         if (rotaxis) then
             if (cart) then
                 hv = int2e_rotaxis_cart(buf(1:n), dims, fshls, atm, natm, bas, nbas, env(1:nenv), ws)

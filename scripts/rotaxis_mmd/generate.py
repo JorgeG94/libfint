@@ -44,7 +44,8 @@ def main():
                          "The supported() predicates ask the dispatcher, so a "
                          "partial set is declined cleanly rather than trusted.")
     ap.add_argument("--unroll-limit", type=int, default=3000,
-                    help="classes with more ket-level terms than this are table driven")
+                    help="gradient classes with more ket-level terms than this are "
+                         "table driven")
     ap.add_argument("--order", default="lexicographic", choices=sorted(ORDERS),
                     help="Cartesian component order of the emitted kernels. "
                          "Affects the output layout only -- the derivation is "
@@ -66,7 +67,7 @@ def main():
         files, facts = emit_grad_files(classes, args.unroll_limit, args.max_terms,
                                        order=args.order)
     else:
-        files, facts = emit_files(classes, args.unroll_limit, order=args.order)
+        files, facts = emit_files(classes, order=args.order)
     for f in facts:
         print(f.summary(), file=sys.stderr)
     if args.summary:
