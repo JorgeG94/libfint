@@ -81,6 +81,9 @@ times faster with it than through `int2e_ip1` (`doc/GRAD4.md`).
 |---|---|
 | `libcint_4c1e_cart/sph` | four shells at one point, `int4c1e`; libcint's is off by default and loses 1e-8 of a `(gg\|gg)` block |
 | `libcint_4c1e_ip1_cart/sph` | its derivative on the first centre |
+| `libcint_1e_points_cart/sph` | a sum over many points of `exp(-a r^2)` times a multipole potential, charge to octupole, or of plain Gaussians: a model core potential, or damped multipoles |
+| `libcint_1e_points_pot_cart/sph` | from a density block, the potential and its derivatives at each point, damped the same way |
+| `libcint_1e_points_grad_cart/sph` | from a density block, the gradient on both shells and on each point |
 
 ## Building
 

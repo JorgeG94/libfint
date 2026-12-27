@@ -61,6 +61,8 @@ module libcint_fortran
                                 int1e_iprinv_cart, int1e_iprinv_sph
     use cint_gen_grad2,   only: int2e_ip1_cart, int2e_ip1_sph
     use cint_4c1e,        only: int4c1e_cart, int4c1e_sph, int4c1e_ip1_cart, int4c1e_ip1_sph
+    use cint_1e_points,   only: int1e_points_cart, int1e_points_sph, int1e_points_pot_cart, int1e_points_pot_sph, &
+                                int1e_points_grad_cart, int1e_points_grad_sph, libcint_1e_points_ncomp => points_ncomp
     ! The scalar ECP integrals. libcint has no ECP code at all, so the C-backed
     ! twin of this module cannot offer these and a caller that wants them has
     ! to be built against this backend -- which is what `ECP_AVAILABLE` on the
@@ -214,6 +216,9 @@ module libcint_fortran
     public :: libcint_2e_cart, libcint_2e_sph
     public :: libcint_4c1e_cart, libcint_4c1e_sph
     public :: libcint_4c1e_ip1_cart, libcint_4c1e_ip1_sph
+    public :: libcint_1e_points_cart, libcint_1e_points_sph, libcint_1e_points_ncomp
+    public :: libcint_1e_points_pot_cart, libcint_1e_points_pot_sph
+    public :: libcint_1e_points_grad_cart, libcint_1e_points_grad_sph
     public :: libcint_2e_rotaxis_cart, libcint_2e_rotaxis_sph, libcint_rotaxis_supported
     public :: libcint_2e_hgp_cart, libcint_2e_hgp_sph, libcint_hgp_supported
     public :: libcint_2e_ip1_rotaxis_cart, libcint_2e_ip1_rotaxis_sph
@@ -307,6 +312,7 @@ module libcint_fortran
     integer, parameter :: K2_IPIP1 = 1, K2_IPVIP1 = 2, K2_IP1IP2 = 3
     integer, parameter :: K3_IPIP1 = 1, K3_IPVIP1 = 2, K3_IP1IP2 = 3, K3_IPIP2 = 4
     integer, parameter :: K2C_IPIP1 = 5, K2C_IP1IP2 = 6
+    integer, parameter :: POINTS_MATRIX = 1, POINTS_POT = 2, POINTS_GRAD = 3
 
     ! Scratch, reused across calls.  One per thread: metalquicha runs OpenMP
     ! over shell pairs, and a shared workspace would have two threads bump-
@@ -978,6 +984,81 @@ contains
         end if
         ret = merge(1_ip, 0_ip, hv)
     end function run4c1e
+
+    ! One pair of shells against many point operators,
+    !
+    !    rank 0..3 :  exp(-a(g) r^2) sum_c w(c,g) d^c (1/r),  r = |r1 - xyz(:,g)|
+    !    rank -1   :  w(1,g) exp(-a(g) r^2)
+    !
+    ! c runs over the derivatives with respect to the electron up to order
+    ! `rank`: 1; x y z; xx xy xz yy yz zz; xxx xxy xxz xyy xyz xzz yyy yyz yzz
+    ! zzz, libcint_1e_points_ncomp(rank) of them.  Each is listed once, so the
+    ! 2 of an xy pair belongs in its weight.  a(g) = 0 is the undamped operator.
+    ! The points are summed in the matrix, and added to in the other two:
+    ! pot(c,g) += sum_ij dens(i,j) <i| O_cg |j> without a weight, and the
+    ! gradient of sum_ij dens(i,j) <i| operator |j> on the shells' centres and
+    ! on each point.  dens is one shell block, as the matrix is laid out.
+    function run1e_points(what, cart, shls, atm, natm, bas, nbas, env, npt, xyz, a, rank, &
+                          buf, dens, w, pot, gi, gj, gpt) result(ret)
+        integer,     intent(in) :: what
+        logical,     intent(in) :: cart
+        integer(ip), intent(in) :: natm, nbas, npt, rank
+        integer(ip), intent(in),  target :: shls(2)
+        integer(ip), intent(in),  target :: atm(0:LIBCINT_ATM_SLOTS*natm - 1)
+        integer(ip), intent(in),  target :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
+        real(dp),    intent(in),  target :: env(*)
+        real(dp),    intent(in) :: xyz(3, npt), a(npt)
+        real(dp),    intent(out),   optional :: buf(*)
+        real(dp),    intent(in),    optional :: dens(*), w(libcint_1e_points_ncomp(rank), npt)
+        real(dp),    intent(inout), optional :: pot(libcint_1e_points_ncomp(rank), npt)
+        real(dp),    intent(inout), optional :: gi(3), gj(3), gpt(3, npt)
+        integer(ip) :: ret
+        integer :: dims(0:3), fshls(0:1), i, n, nenv
+        logical :: hv
+
+        if (rank < -1 .or. rank > 3) error stop "libcint_1e_points: rank must be -1 to 3"
+        call ws_bind_opt()
+        dims = 1
+        do i = 0, 1
+            fshls(i) = shls(i+1)
+            if (cart) then
+                dims(i) = cint_cgto_cart(fshls(i), bas)
+            else
+                dims(i) = cint_cgto_spheric(fshls(i), bas)
+            end if
+        end do
+        n = product(dims)
+        nenv = env_extent(shls, 2_ip, atm, natm, bas, nbas)
+
+        hv = .false.
+        select case (what)
+        case (POINTS_MATRIX)
+            if (cart) then
+                hv = int1e_points_cart(buf(1:n), dims, fshls, atm, natm, bas, nbas, env(1:nenv), ws, &
+                                       npt, xyz, a, rank, w)
+            else
+                hv = int1e_points_sph(buf(1:n), dims, fshls, atm, natm, bas, nbas, env(1:nenv), ws, &
+                                      npt, xyz, a, rank, w)
+            end if
+        case (POINTS_POT)
+            if (cart) then
+                hv = int1e_points_pot_cart(pot, dens(1:n), fshls, atm, natm, bas, nbas, env(1:nenv), ws, &
+                                           npt, xyz, a, rank)
+            else
+                hv = int1e_points_pot_sph(pot, dens(1:n), fshls, atm, natm, bas, nbas, env(1:nenv), ws, &
+                                          npt, xyz, a, rank)
+            end if
+        case (POINTS_GRAD)
+            if (cart) then
+                hv = int1e_points_grad_cart(gi, gj, gpt, dens(1:n), fshls, atm, natm, bas, nbas, env(1:nenv), ws, &
+                                            npt, xyz, a, rank, w)
+            else
+                hv = int1e_points_grad_sph(gi, gj, gpt, dens(1:n), fshls, atm, natm, bas, nbas, env(1:nenv), ws, &
+                                           npt, xyz, a, rank, w)
+            end if
+        end select
+        ret = merge(1_ip, 0_ip, hv)
+    end function run1e_points
 
     ! The second derivatives of the fitting integrals a density-fitted Hessian
     ! is built from: four three-centre `(ij|P)` kernels and two two-centre
@@ -3367,6 +3448,112 @@ contains
         integer(ip) :: ret
         ret = run4c1e(3, .false., buf, shls, atm, natm, bas, nbas, env)
     end function libcint_4c1e_ip1_sph
+
+    function libcint_1e_points_cart(buf, shls, atm, natm, bas, nbas, env, &
+                                    npt, xyz, a, rank, w) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip), intent(in) :: npt, rank
+        real(dp), intent(in) :: xyz(3, npt), a(npt)
+        real(dp), intent(in) :: w(libcint_1e_points_ncomp(rank), npt)
+        integer(ip) :: ret
+        ret = run1e_points(POINTS_MATRIX, .true., shls, atm, natm, bas, nbas, env, &
+                           npt, xyz, a, rank, buf=buf, w=w)
+    end function libcint_1e_points_cart
+
+    function libcint_1e_points_sph(buf, shls, atm, natm, bas, nbas, env, &
+                                   npt, xyz, a, rank, w) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip), intent(in) :: npt, rank
+        real(dp), intent(in) :: xyz(3, npt), a(npt)
+        real(dp), intent(in) :: w(libcint_1e_points_ncomp(rank), npt)
+        integer(ip) :: ret
+        ret = run1e_points(POINTS_MATRIX, .false., shls, atm, natm, bas, nbas, env, &
+                           npt, xyz, a, rank, buf=buf, w=w)
+    end function libcint_1e_points_sph
+
+    function libcint_1e_points_pot_cart(pot, dens, shls, atm, natm, bas, nbas, env, &
+                                        npt, xyz, a, rank) result(ret)
+        real(dp), intent(in) :: dens(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip), intent(in) :: npt, rank
+        real(dp), intent(in) :: xyz(3, npt), a(npt)
+        real(dp), intent(inout) :: pot(libcint_1e_points_ncomp(rank), npt)
+        integer(ip) :: ret
+        ret = run1e_points(POINTS_POT, .true., shls, atm, natm, bas, nbas, env, &
+                           npt, xyz, a, rank, dens=dens, pot=pot)
+    end function libcint_1e_points_pot_cart
+
+    function libcint_1e_points_pot_sph(pot, dens, shls, atm, natm, bas, nbas, env, &
+                                       npt, xyz, a, rank) result(ret)
+        real(dp), intent(in) :: dens(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip), intent(in) :: npt, rank
+        real(dp), intent(in) :: xyz(3, npt), a(npt)
+        real(dp), intent(inout) :: pot(libcint_1e_points_ncomp(rank), npt)
+        integer(ip) :: ret
+        ret = run1e_points(POINTS_POT, .false., shls, atm, natm, bas, nbas, env, &
+                           npt, xyz, a, rank, dens=dens, pot=pot)
+    end function libcint_1e_points_pot_sph
+
+    function libcint_1e_points_grad_cart(gi, gj, gpt, dens, shls, atm, natm, bas, nbas, env, &
+                                         npt, xyz, a, rank, w) result(ret)
+        real(dp), intent(inout) :: gi(3), gj(3)
+        real(dp), intent(in) :: dens(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip), intent(in) :: npt, rank
+        real(dp), intent(in) :: xyz(3, npt), a(npt)
+        real(dp), intent(inout) :: gpt(3, npt)
+        real(dp), intent(in) :: w(libcint_1e_points_ncomp(rank), npt)
+        integer(ip) :: ret
+        ret = run1e_points(POINTS_GRAD, .true., shls, atm, natm, bas, nbas, env, &
+                           npt, xyz, a, rank, dens=dens, w=w, gi=gi, gj=gj, gpt=gpt)
+    end function libcint_1e_points_grad_cart
+
+    function libcint_1e_points_grad_sph(gi, gj, gpt, dens, shls, atm, natm, bas, nbas, env, &
+                                        npt, xyz, a, rank, w) result(ret)
+        real(dp), intent(inout) :: gi(3), gj(3)
+        real(dp), intent(in) :: dens(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        integer(ip), intent(in) :: npt, rank
+        real(dp), intent(in) :: xyz(3, npt), a(npt)
+        real(dp), intent(inout) :: gpt(3, npt)
+        real(dp), intent(in) :: w(libcint_1e_points_ncomp(rank), npt)
+        integer(ip) :: ret
+        ret = run1e_points(POINTS_GRAD, .false., shls, atm, natm, bas, nbas, env, &
+                           npt, xyz, a, rank, dens=dens, w=w, gi=gi, gj=gj, gpt=gpt)
+    end function libcint_1e_points_grad_sph
 
     function libcint_2e_ipip1_cart(buf, shls, atm, natm, bas, nbas, env, opt) result(ret)
         real(dp), intent(out) :: buf(*)

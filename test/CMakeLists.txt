@@ -246,6 +246,12 @@ target_link_libraries(int4c1e_check cint fint fint_test_systems m)
 target_include_directories(int4c1e_check PRIVATE ${PROJECT_BINARY_DIR}/include)
 add_test(NAME int4c1e_check COMMAND $<TARGET_FILE:int4c1e_check>)
 
+# Damped point multipoles over many points: matrix, potentials, gradients.
+add_executable(points_check points_check.F90)
+target_link_libraries(points_check cint fint fint_test_systems m)
+target_include_directories(points_check PRIVATE ${PROJECT_BINARY_DIR}/include)
+add_test(NAME points_check COMMAND $<TARGET_FILE:points_check>)
+
 # A Fock build over all four two-electron paths: a benchmark, and the only
 # check that runs any of them under OpenMP.  Registered at a small size;
 # `fock_bench <nwaters> <d:0|1>` scales it up for measurement.
