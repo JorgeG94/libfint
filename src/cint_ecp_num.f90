@@ -27,7 +27,7 @@ module cint_ecp_num
    private
 
    public :: ECP_LMAX, ECP_LEVEL0, ECP_LEVEL_MAX, ECP_NRS
-   public :: ECP_SIM_ZERO, ECP_EXPCUTOFF, ECP_CUTOFF
+   public :: ECP_SIM_ZERO, ECP_EXPCUTOFF
    public :: RADI_POWER, SO_TYPE_OF
    public :: AS_RINV_ORIG_ATOM, AS_ECPBAS_OFFSET, AS_NECPBAS
    public :: ecp_gauss_chebyshev, ecp_radial_grid
@@ -64,8 +64,6 @@ module cint_ecp_num
    real(dp), parameter :: ECP_SIM_ZERO = 1.0e-50_dp
    !> exp(-x) below this is zero to double precision, x = 39 giving ~1e-17
    real(dp), parameter :: ECP_EXPCUTOFF = 39.0_dp
-   !> exp(x) above this overflows, x = 460 giving ~1e200
-   real(dp), parameter :: ECP_CUTOFF = 460.0_dp
 
    !> Radial grid sizes, 2**(level+1) - 1 points.
    integer, parameter :: ECP_LEVEL0 = 5

@@ -140,24 +140,15 @@ contains
       end do
    end function ecp_check_3c_overlap
 
-   !> Contraction coefficients scaled by the Gaussian prefactor at the ECP
-   pure subroutine scale_coeff(cei, ci, ai, r2ca, npi, nci, li)
+   !> Contraction coefficients times the angular factor of the shell
+   pure subroutine scale_coeff(cei, ci, npi, nci, li)
       real(dp), intent(out) :: cei(0:)
-      real(dp), intent(in) :: ci(0:), ai(0:)
-      real(dp), intent(in) :: r2ca
+      real(dp), intent(in) :: ci(0:)
       integer, intent(in) :: npi, nci, li
 
       real(dp), parameter :: PI = acos(-1.0_dp)
-      real(dp) :: tmp, common_fac
-      integer :: ip, ic
 
-      common_fac = cint_common_fac_sp(li)*4.0_dp*PI
-      do ip = 0, npi - 1
-         tmp = exp(-ai(ip)*r2ca)*common_fac
-         do ic = 0, nci - 1
-            cei(ic*npi + ip) = ci(ic*npi + ip)*tmp
-         end do
-      end do
+      cei(0:npi*nci - 1) = ci(0:npi*nci - 1)*cint_common_fac_sp(li)*4.0_dp*PI
    end subroutine scale_coeff
 
    pure function close_enough(x, y) result(c)
@@ -263,10 +254,8 @@ contains
          has_value = 1
          rca = rc - ri
          rcb = rc - rj
-         call scale_coeff(cei, env(pci:), env(pai:), &
-                          rca(1)**2 + rca(2)**2 + rca(3)**2, npi, nci, li)
-         call scale_coeff(cej, env(pcj:), env(paj:), &
-                          rcb(1)**2 + rcb(2)**2 + rcb(3)**2, npj, ncj, lj)
+         call scale_coeff(cei, env(pci:), npi, nci, li)
+         call scale_coeff(cej, env(pcj:), npj, ncj, lj)
 
          converged = 0
          rad_all = 0.0_dp
@@ -299,6 +288,8 @@ contains
                   call ecp_type1_rad_part(rad_all(pr:), li + lj, &
                                           sqrt(rij(1)**2 + rij(2)**2 + rij(3)**2)*2.0_dp, &
                                           env(pai + ip) + env(paj + jp), &
+                                          -env(pai + ip)*dot_product(rca, rca) &
+                                          - env(paj + jp)*dot_product(rcb, rcb), &
                                           ur, rs(start:), nrs, step)
                   pair_close = .true.
                   do i = 0, d2 - 1
