@@ -49,6 +49,8 @@ module cint_1e_points
    public :: int1e_points_pot_cart, int1e_points_pot_sph
    public :: int1e_points_grad_cart, int1e_points_grad_sph
    public :: points_ncomp
+   ! for cint_1e_moments, which takes the same steps with other integrals
+   public :: ntri, make_tables, to_moments, shift_polynomials
 
    real(dp), parameter :: PI = 3.1415926535897932384626433832795029_dp
    integer,  parameter :: NBLK = 32      ! points per block
