@@ -36,7 +36,7 @@
 !
 module libcint_fortran
     use iso_c_binding, only: c_int, c_double, c_double_complex, c_ptr, c_null_ptr, c_loc, c_f_pointer, c_associated
-    use iso_fortran_env, only: real64, int32
+    use iso_fortran_env, only: real64, int32, int64
     use libcint_interface, only: ATM_SLOTS, BAS_SLOTS, CHARGE_OF, PTR_COORD, &
                                  NUC_MOD_OF, PTR_ZETA, ATOM_OF, ANG_OF, &
                                  NPRIM_OF, NCTR_OF, KAPPA_OF, PTR_EXP, PTR_COEFF, &
@@ -45,7 +45,8 @@ module libcint_fortran
     use cint_const,     only: port_dp => dp
     use cint_workspace, only: cint_ws
     use cint_rotaxis_2e, only: int2e_rotaxis_cart, int2e_rotaxis_sph, rotaxis_supported
-    use cint_hgp_2e,     only: int2e_hgp_cart, int2e_hgp_sph, hgp_supported
+    use cint_hgp_2e,     only: int2e_hgp_cart, int2e_hgp_sph, hgp_supported, &
+                               cint_pairs_t, cint_pairs_init, cint_pairs_free, int2e_hgp_pairs
     use cint_rotaxis_grad_2e, only: int2e_ip1_rotaxis_cart, int2e_ip1_rotaxis_sph, &
                                     rotaxis_grad_supported
     use cint_hgp_grad_2e, only: int2e_ip1_hgp_cart, int2e_ip1_hgp_sph, hgp_grad_supported
@@ -227,6 +228,8 @@ module libcint_fortran
     public :: libcint_1e_kin_quad_cart, libcint_1e_kin_quad_sph
     public :: libcint_2e_rotaxis_cart, libcint_2e_rotaxis_sph, libcint_rotaxis_supported
     public :: libcint_2e_hgp_cart, libcint_2e_hgp_sph, libcint_hgp_supported
+    public :: libcint_pairs_t, libcint_pairs_init, libcint_pairs_free
+    public :: libcint_2e_hgp_pairs_cart, libcint_2e_hgp_pairs_sph
     public :: libcint_2e_ip1_rotaxis_cart, libcint_2e_ip1_rotaxis_sph
     public :: libcint_rotaxis_grad_supported
     public :: libcint_2e_ip1_hgp_cart, libcint_2e_ip1_hgp_sph, libcint_hgp_grad_supported
@@ -319,6 +322,13 @@ module libcint_fortran
     integer, parameter :: K3_IPIP1 = 1, K3_IPVIP1 = 2, K3_IP1IP2 = 3, K3_IPIP2 = 4
     integer, parameter :: K2C_IPIP1 = 5, K2C_IP1IP2 = 6
     integer, parameter :: POINTS_MATRIX = 1, POINTS_POT = 2, POINTS_GRAD = 3
+
+    ! What the HGP path needs of every shell pair, computed once instead of in
+    ! every quartet.  Read-only once made, so threads share it.
+    type :: libcint_pairs_t
+        private
+        type(cint_pairs_t) :: table
+    end type libcint_pairs_t
 
     ! Scratch, reused across calls.  One per thread: metalquicha runs OpenMP
     ! over shell pairs, and a shared workspace would have two threads bump-
@@ -1824,6 +1834,70 @@ contains
         integer(ip) :: ret
         ret = run2e_alt(.false., .false., buf, shls, atm, natm, bas, nbas, env)
     end function libcint_2e_hgp_sph
+
+    ! The shell-pair table for libcint_2e_hgp_pairs_*.  It belongs to the atm,
+    ! bas and env it is made from: after a change to any of them other than
+    ! env(PTR_RANGE_OMEGA), make it again.  `max_mb` bounds its size (default
+    ! 512); pairs that do not fit are computed in every quartet, as without it.
+    subroutine libcint_pairs_init(pairs, atm, natm, bas, nbas, env, max_mb)
+        type(libcint_pairs_t), intent(out) :: pairs
+        integer(ip), intent(in) :: natm, nbas
+        integer(ip), intent(in) :: atm(0:LIBCINT_ATM_SLOTS*natm - 1)
+        integer(ip), intent(in) :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
+        real(dp), intent(in) :: env(*)
+        integer, intent(in), optional :: max_mb
+        integer :: i, nenv, mb
+
+        mb = 512
+        if (present(max_mb)) mb = max_mb
+        nenv = 0
+        do i = 0, nbas - 1
+            nenv = max(nenv, env_extent_quartet([i, i, i, i], atm, natm, bas, nbas))
+        end do
+        call cint_pairs_init(pairs%table, atm, bas, nbas, env(1:nenv), int(mb, int64)*131072)
+    end subroutine libcint_pairs_init
+
+    subroutine libcint_pairs_free(pairs)
+        type(libcint_pairs_t), intent(inout) :: pairs
+        call cint_pairs_free(pairs%table)
+    end subroutine libcint_pairs_free
+
+    ! libcint_2e_hgp_* with the shell pairs from a table.
+    function libcint_2e_hgp_pairs_cart(buf, shls, atm, natm, bas, nbas, env, pairs) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(4)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        type(libcint_pairs_t), intent(in) :: pairs
+        integer(ip) :: ret
+        logical :: hv
+        if (int2e_hgp_pairs(buf, shls, pairs%table, env(PTR_RANGE_OMEGA + 1), .false., hv)) then
+            ret = merge(1_ip, 0_ip, hv)
+        else
+            ret = run2e_alt(.true., .false., buf, shls, atm, natm, bas, nbas, env)
+        end if
+    end function libcint_2e_hgp_pairs_cart
+
+    function libcint_2e_hgp_pairs_sph(buf, shls, atm, natm, bas, nbas, env, pairs) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(4)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        type(libcint_pairs_t), intent(in) :: pairs
+        integer(ip) :: ret
+        logical :: hv
+        if (int2e_hgp_pairs(buf, shls, pairs%table, env(PTR_RANGE_OMEGA + 1), .true., hv)) then
+            ret = merge(1_ip, 0_ip, hv)
+        else
+            ret = run2e_alt(.false., .false., buf, shls, atm, natm, bas, nbas, env)
+        end if
+    end function libcint_2e_hgp_pairs_sph
 
     ! True when every shell of the quartet is s, p, L or d.
     function libcint_hgp_supported(shls, bas, nbas) result(yes)

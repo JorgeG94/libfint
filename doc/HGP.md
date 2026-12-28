@@ -256,12 +256,12 @@ depends on what the generator was last run over.
 
 ## 9. Which path for which quartet
 
-Rotated-axis at s, p and L, HGP for anything touching d.
+HGP up to d, with the shell pairs from a table, and Rys above.
 
-The two are level at s, p and L: the rotated frame does less per primitive
-quartet and so wins where the contraction is deep, HGP has the lighter
-once-per-quartet part and wins where it is shallow. Over a whole Fock build
-the difference is a few percent either way.
+`libcint_pairs_init` computes what the kernels need of every shell pair once,
+and `libcint_2e_hgp_pairs_cart/sph` read it from there. Without a table each
+quartet prepares its own two pairs, and at s, p and L the rotated axis is then
+level with HGP for contracted shells and slower for single-primitive ones.
 
 With d it is not close. The rotated-axis kernels must multiply out the
 rotation of every component once per quartet, and that grows with the
@@ -279,7 +279,7 @@ Both generated the same way, µs per quartet, triglycine in 6-31G*:
 
 ## 10. Timings
 
-`test/fock_bench` builds a Fock matrix over all four paths, Schwarz
+`test/fock_bench` builds a Fock matrix over all the paths, Schwarz
 screened, same density and same screening for each, so the only variable is
 which routine evaluates the quartet. Water clusters, STO-3G, optionally with
 a d shell on every oxygen. One thread of a 2.8 GHz Xeon, gfortran 13, the
@@ -290,6 +290,10 @@ default Release build (SSE2 only), seconds and ratio to Rys:
 | 8 | no | 56 | 0.534 | 0.147 (3.6x) | 0.170 (3.2x) | 0.147 (3.6x) |
 | 8 | yes | 96 | 1.219 | 0.832 (1.5x) | 0.441 (2.8x) | 0.422 (2.9x) |
 | 24 | yes | 288 | 25.25 | 17.13 (1.5x) | 9.53 (2.7x) | 9.13 (2.8x) |
+
+The last path takes HGP with the table. One thread of another machine, 12
+waters, seconds: 0.213 against 0.238 for the hybrid without d, 0.544 against
+0.609 with it. In metalquicha's Fock builds it takes 15 to 34% off.
 
 With `-march=native` (AVX2 and FMA) the hybrid on the second row takes
 0.302 s, 4.1x Rys. The kernels are the one part of the library that gains

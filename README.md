@@ -62,8 +62,18 @@ things that were tried and did not work, which is the more useful half.
 Rys quadrature. The first is rotated-axis McMurchie--Davidson, for s, p and L
 shells; the second Obara--Saika with the Head-Gordon--Pople split, for d as
 well. An L shell is one four-component slot. In a Fock build they are
-two to three times faster than the Rys path (`doc/HGP.md` §10); use the first
-where it applies and the second for anything else up to d.
+two to three times faster than the Rys path (`doc/HGP.md` §10).
+
+A loop over many quartets should use the second with a table of shell pairs,
+which is the fastest route up to d. `libcint_pairs_init` makes it once per
+geometry, all threads read it, and `libcint_2e_hgp_pairs_cart/sph` take it as
+their last argument:
+
+```fortran
+type(libcint_pairs_t) :: pairs
+call libcint_pairs_init(pairs, atm, natm, bas, nbas, env)
+ret = libcint_2e_hgp_pairs_sph(buf, shls, atm, natm, bas, nbas, env, pairs)
+```
 
 Both are generated (`scripts/rotaxis_mmd/`, `scripts/hgp/`;
 `doc/ROT_AXIS_MMD.md`, `doc/HGP.md`). They are different algorithms and so
