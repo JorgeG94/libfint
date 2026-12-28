@@ -61,12 +61,18 @@ an s nothing.
 Primitives run four at a time in lanes, over whichever pair leaves fewer
 blocks.
 
+**The shell pairs** can be prepared once for the whole molecule
+(`grad4_pairs_init`, `libcint_grad4_pairs_init`): exponents, prefactors and
+contraction coefficients of every pair, already in lanes, for use as a bra or a
+ket. Without a table a quartet makes the data of its own two pairs.
+
 ## 3. Checks
 
 `grad4_check` contracts `int2e_ip1` on four permuted quartets with the same
 random density, the fourth centre included, over the reference bases, the
 adversarial systems and the packed L-shell basis, the last at omega = 0, 0.3
-and 5 as well: 330,720 values, worst scaled difference 2.7e-14.
+and 5 as well, without a shell-pair table, with one and with an empty one:
+992,160 values, worst scaled difference 2.7e-14.
 
 ## 4. What it gives
 

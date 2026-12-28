@@ -83,7 +83,9 @@ to the Rys path at 1e-12 scaled, and measure 5e-14.
 For a gradient, `libcint_2e_grad4_cart/sph` take a quartet's block of the
 two-particle density and return its contraction with the derivatives on all
 four centres, for the same shells. A Hartree-Fock gradient is four to eight
-times faster with it than through `int2e_ip1` (`doc/GRAD4.md`).
+times faster with it than through `int2e_ip1` (`doc/GRAD4.md`). They too take a
+table of the shell pairs as an optional last argument, a
+`libcint_grad4_pairs_t` from `libcint_grad4_pairs_init`.
 
 ## Integrals libcint does not have, or has only in part
 
