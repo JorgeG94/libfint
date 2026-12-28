@@ -224,6 +224,12 @@ if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
                               COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize;-fopenmp-simd")
 endif()
 
+# Loops over blocks of points.
+if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
+  set_source_files_properties(cint_1e_points.f90 PROPERTIES
+                              COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize;-fopenmp-simd")
+endif()
+
 # STATIC, not OBJECT: CMake does not propagate one OBJECT library's objects
 # through another to the final consumer, and with WITH_FORTRAN_BACKEND the
 # libcint_fortran module sits in between.

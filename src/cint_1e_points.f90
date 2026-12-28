@@ -54,6 +54,8 @@ module cint_1e_points
 
    real(dp), parameter :: PI = 3.1415926535897932384626433832795029_dp
    integer,  parameter :: NBLK = 32      ! points per block
+   integer,  parameter :: NLANE = 4      ! a block is filled up to a multiple of this
+   real(dp), parameter :: FAR = 40.0_dp  ! F_m(t) from here on is (2m-1)!!/(2t)^m sqrt(pi/4t)
    integer,  parameter :: NG1E(0:7) = [0, 0, 0, 0, 0, 1, 0, 1]
 
    integer, parameter :: DO_MATRIX = 1, DO_POT = 2, DO_GRAD = 3
@@ -296,7 +298,7 @@ contains
       real(dp), intent(inout), optional :: gi(3), gj(3), gpt(3, npt)
       logical :: has_value
 
-      integer  :: li, lj, lo, no, nc, nt, ntl, nf, nd, i, k, g, n, first, last, ip, jp, pass
+      integer  :: li, lj, lo, no, nc, nt, ntl, nf, nd, i, k, g, n, first, last, full, ip, jp, pass
       integer  :: oidx, opow, orec, olist, obp, obd, odm, odh, ovm, ohs, or, oh, ocb, nbp
       integer  :: i_prim, j_prim, i_ctr, j_ctr, ic, jc, ai_o, aj_o, ci_o, cj_o
       real(dp) :: ai, aj, p, eij, cc, fac, rp(3), rpc2, cut, zero(1, 3), half(1), gs(3), ga(3)
@@ -399,7 +401,13 @@ contains
                   ab(i) = a(g)
                   if (what /= DO_POT) wb(i, 1:nc) = w(:, g)
                end do
-               call points_block(what, pass == 1, k, lo, no, nt, ntl, nc, rank, &
+               full = min((k + NLANE - 1)/NLANE*NLANE, NBLK)
+               do i = k + 1, full
+                  xb(:, i) = xb(:, k)
+                  ab(i) = ab(k)
+                  wb(i, 1:nc) = 0.0_dp
+               end do
+               call points_block(what, pass == 1, full, lo, no, nt, ntl, nc, rank, &
                                  ws%i(oidx:), ws%i(opow:), ws%i(orec:), p, rp, xb, ab, wb, pb, gb, &
                                  ws%d(odm:), ws%d(odh:), ws%d(ovm:), ws%d(ohs:), ws%d(or:), ws%d(oh:))
                do i = 1, k
@@ -451,33 +459,59 @@ contains
       real(dp), intent(inout) :: vm(0:ntl-1), hs(0:ntl-1)
       real(dp), intent(inout) :: r(NBLK, 0:nt-1), h(NBLK, 0:ntl-1)
       real(dp) :: pq(NBLK), half(NBLK), d(NBLK, 3), x(NBLK, 3), pref(NBLK), s(NBLK, 0:no), f(0:no)
-      real(dp) :: q, tt, pc(3)
+      real(dp) :: pc1, pc2, pc3, q, tt(NBLK)
       integer  :: g, t, c, m, i
 
+      !$omp simd private(q, pc1, pc2, pc3)
       do g = 1, n
          q = p + ab(g)
-         pc = rp - xb(:, g)
+         pc1 = rp(1) - xb(1, g)
+         pc2 = rp(2) - xb(2, g)
+         pc3 = rp(3) - xb(3, g)
          pq(g) = q
          half(g) = 0.5_dp / q
-         d(g, :) = -ab(g)/q * pc          ! P' - P
-         x(g, :) = p/q * pc               ! P' - C
-         pref(g) = exp(-p*ab(g)/q * sum(pc**2))
-         if (rank < 0) then
-            pref(g) = pref(g) * sqrt(PI/q)**3
-         else
-            pref(g) = pref(g) * 2.0_dp*PI/q
-            tt = q * sum(x(g, :)**2)
+         d(g, 1) = -ab(g)/q * pc1         ! P' - P
+         d(g, 2) = -ab(g)/q * pc2
+         d(g, 3) = -ab(g)/q * pc3
+         x(g, 1) = p/q * pc1              ! P' - C
+         x(g, 2) = p/q * pc2
+         x(g, 3) = p/q * pc3
+         tt(g) = pc1**2 + pc2**2 + pc3**2
+      end do
+      if (bare) then
+         pref(1:n) = 1.0_dp
+      else
+         do g = 1, n
+            pref(g) = exp(-p*ab(g)/pq(g) * tt(g))
+         end do
+      end if
+
+      if (rank < 0) then
+         pref(1:n) = pref(1:n) * sqrt(PI/pq(1:n))**3
+      else
+         !$omp simd
+         do g = 1, n
+            pref(g) = pref(g) * 2.0_dp*PI/pq(g)
+            tt(g) = pq(g) * (x(g, 1)**2 + x(g, 2)**2 + x(g, 3)**2)
+            ! from FAR on exp(-t) and erfc(sqrt(t)) are below the rounding
+            s(g, 0) = pref(g) * sqrt(0.25_dp*PI/max(tt(g), FAR))
+         end do
+         do m = 1, no
+            !$omp simd
+            do g = 1, n
+               s(g, m) = s(g, m-1) * (m - 0.5_dp)/max(tt(g), FAR)
+            end do
+         end do
+         do g = 1, n
+            if (tt(g) >= FAR) cycle
             ! the upward recursion gamma_inc_like takes for F_1 divides by t
-            if (tt < 1.0_dp) then
-               call fmt1_gamma_inc_like(f, tt, no)
+            if (tt(g) < 1.0_dp) then
+               call fmt1_gamma_inc_like(f, tt(g), no)
             else
-               call gamma_inc_like(f, tt, no)
+               call gamma_inc_like(f, tt(g), no)
             end if
             s(g, :) = f * pref(g)
-         end if
-      end do
-
-      if (rank >= 0) then
+         end do
          ! (-2q)^m F_m
          do m = 1, no
             do i = m, no
@@ -594,10 +628,12 @@ contains
          do e = ntri(no - m) - 1, 1, -1
             d = rec(1, e); e1 = rec(2, e); e2 = rec(3, e); c = rec(4, e)
             if (c == 0) then
+               !$omp simd
                do g = 1, n
                   r(g, e) = x(g, d) * r(g, e1)
                end do
             else
+               !$omp simd
                do g = 1, n
                   r(g, e) = x(g, d) * r(g, e1) + c * r(g, e2)
                end do
