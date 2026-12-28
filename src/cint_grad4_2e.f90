@@ -9,7 +9,8 @@ module cint_grad4_2e
    use cint_bas, only: ANG_OF, BAS_SLOTS, cint_bas_is_sp
    use cint_envs, only: PTR_RANGE_OMEGA
    use cint_rotaxis_lanes, only: VL
-   use cint_pair_lanes, only: shell_t, load_shells, prim_pairs, pair_weights, NF_KIND, KIND_L, KIND_D
+   use cint_pair_lanes, only: shell_t, load_shells, prim_pairs, sort_pairs, pair_weights, &
+                              NF_KIND, KIND_L, KIND_D
    use cint_hgp_steps, only: d_from_sph
    use cint_grad4_pairs, only: to_mono, to_hermite, PAIR_L, PAIR_NCOL, PAIR_NMAIN
    use cint_grad4_kernels, only: grad4_kernel
@@ -122,9 +123,9 @@ contains
          real(dp) :: bra(nwb), ket(nwk)
          has_value = .false.
          grad = 0.0_dp
-         call make_pair(a, b, env, cutoff, p, bra)
+         call make_pair(a, b, env, cutoff, .false., p, bra)
          if (p%n == 0) return
-         call make_pair(c, d, env, cutoff, q, ket)
+         call make_pair(c, d, env, cutoff, .false., q, ket)
          if (q%n == 0) return
          call quartet(grad, gam, perm, p, q, bra, ket, cutoff, inv_omega2(env(PTR_RANGE_OMEGA)), sph, has_value)
       end subroutine direct
@@ -164,7 +165,7 @@ contains
                grown(:used) = pairs%data(:used)
                call move_alloc(grown, pairs%data)
             end if
-            call make_pair(sh(a), sh(b), env, pairs%cutoff, pairs%pair(ij), pairs%data(used + 1:used + need))
+            call make_pair(sh(a), sh(b), env, pairs%cutoff, .true., pairs%pair(ij), pairs%data(used + 1:used + need))
             pairs%pair(ij)%first = merge(i, j, a == 0)
             pairs%pair(ij)%at = used
             used = used + words(pairs%pair(ij))
@@ -179,8 +180,10 @@ contains
    end subroutine grad4_pairs_free
 
    ! The quartet from the table.  False for a quartet the table cannot serve,
-   ! which is then left to int2e_grad4_cart/sph.
-   function int2e_grad4_pairs(grad, gam, shls, pairs, omega, sph, has_value) result(done)
+   ! which is then left to int2e_grad4_cart/sph.  Primitive quartets whose estimated size
+   ! is below exp(-cutoff) are left out, if it is given and below the table's
+   ! own; see sort_pairs.
+   function int2e_grad4_pairs(grad, gam, shls, pairs, omega, sph, has_value, cutoff) result(done)
       real(dp), intent(out) :: grad(3, 0:3)
       real(dp), intent(in)  :: gam(0:*)
       integer,  intent(in)  :: shls(0:3)
@@ -188,8 +191,10 @@ contains
       real(dp), intent(in)  :: omega
       logical,  intent(in)  :: sph
       logical,  intent(out) :: has_value
-      logical :: done
-      integer :: bra, ket, perm(0:3)
+      real(dp), intent(in), optional :: cutoff
+      logical  :: done
+      real(dp) :: cut
+      integer  :: bra, ket, perm(0:3)
 
       has_value = .false.
       done = .false.
@@ -199,6 +204,8 @@ contains
       ket = pair_index(shls(2), shls(3))
       if (pairs%pair(bra)%n < 0 .or. pairs%pair(ket)%n < 0) return
       done = .true.
+      cut = pairs%cutoff
+      if (present(cutoff)) cut = min(cut, cutoff)
       if (pairs%pair(bra)%n == 0 .or. pairs%pair(ket)%n == 0) return
 
       perm = [0, 1, 2, 3]
@@ -210,7 +217,7 @@ contains
       end if
       associate (p => pairs%pair(bra), q => pairs%pair(ket))
          call quartet(grad, gam, perm, p, q, pairs%data(p%at + 1:p%at + words(p)), &
-                      pairs%data(q%at + 1:q%at + words(q)), pairs%cutoff, inv_omega2(omega), sph, has_value)
+                      pairs%data(q%at + 1:q%at + words(q)), cut, inv_omega2(omega), sph, has_value)
       end associate
    end function int2e_grad4_pairs
 
@@ -298,10 +305,13 @@ contains
       real(dp) :: acc(VL, 17), s(17), ca(3), emin, x
       integer  :: rk(0:3), nc(0:3)
       integer  :: bc, kc, lb, nkc, nm, nab, ncd, n1, n2, nbb, nkb, ib, ik, i, k, ck, cc
-      integer  :: m, kk, nfold
+      integer  :: m, kk, nfold, np, nq
       logical  :: overbra, fold
 
       has_value = .false.
+      np = last_within(p%n, be, cutoff - minval(ke))
+      if (np == 0) return
+      nq = last_within(q%n, ke, cutoff - minval(be))
       ca = q%r - p%r
       rk = [p%rank, q%rank]
       nc = [p%nctr, q%nctr]
@@ -317,9 +327,14 @@ contains
 
       ! Lanes hold VL primitives of whichever pair leaves fewer blocks, and
       ! VL copies of one primitive of the other.
-      overbra = nlb*q%n <= p%n*nlk
-      nbb = merge(nlb, p%n, overbra)
-      nkb = merge(q%n, nlk, overbra)
+      overbra = ((np + VL - 1)/VL)*nq <= np*((nq + VL - 1)/VL)
+      if (overbra) then
+         nbb = (np + VL - 1)/VL
+         nkb = nq
+      else
+         nbb = np
+         nkb = (nq + VL - 1)/VL
+      end if
 
       ! Without L shells the ket's contractions share one kernel call.
       fold = nck > 1 .and. ntk == 1
@@ -427,6 +442,16 @@ contains
          end do
       end do
    end subroutine add_up
+
+   ! The last of n primitive pairs with e no more than emax
+   pure integer function last_within(n, e, emax) result(m)
+      integer,  intent(in) :: n
+      real(dp), intent(in) :: e(*), emax
+      do m = n, 1, -1
+         if (e(m) <= emax) return
+      end do
+      m = 0
+   end function last_within
 
    ! Pair block ib in lanes.  wide: VL successive primitive pairs.  Otherwise
    ! VL copies of primitive pair ib, to go with a wide block of the other pair.
@@ -563,28 +588,30 @@ contains
    end subroutine turn
 
    ! Pair p of shells a and b, and its data.
-   subroutine make_pair(a, b, env, cutoff, p, data)
+   subroutine make_pair(a, b, env, cutoff, sorted, p, data)
       type(shell_t), intent(in) :: a, b
       real(dp), intent(in)  :: env(0:*)
       real(dp), intent(in)  :: cutoff
+      logical,  intent(in)  :: sorted
       type(pair_t), intent(inout) :: p
       real(dp), intent(out), contiguous :: data(:)
       p%rank = [a%rank, b%rank]
       p%nctr = [a%nctr, b%nctr]
       p%r = a%r
       p%ab = a%r - b%r
-      call pair_lanes(a, b, env, cutoff, a%nprim*b%nprim, a%ntype*b%ntype*a%nctr*b%nctr, data, p%n)
+      call pair_lanes(a, b, env, cutoff, sorted, a%nprim*b%nprim, a%ntype*b%ntype*a%nctr*b%nctr, data, p%n)
    end subroutine make_pair
 
    ! A pair's data over the primitive pairs, filled to whole lanes, those past
    ! the last with no weight:
    !   t(VL, NCOL, blocks)  p, 1/(2p), P - A, b/p, 2b, 2ab/p
-   !   e(VL, blocks)        mu R^2
+   !   e(VL, blocks)        mu R^2, in a table -ln(size) of sort_pairs
    !   w(VL, types, blocks, contractions)
-   subroutine pair_lanes(sa, sb, env, cutoff, np, nw, data, n)
+   subroutine pair_lanes(sa, sb, env, cutoff, sorted, np, nw, data, n)
       type(shell_t), intent(in) :: sa, sb
       real(dp), intent(in)  :: env(0:*)
       real(dp), intent(in)  :: cutoff
+      logical,  intent(in)  :: sorted
       integer,  intent(in)  :: np, nw
       real(dp), intent(out) :: data(*)
       integer,  intent(out) :: n
@@ -594,6 +621,7 @@ contains
       ba = sb%r - sa%r
       call prim_pairs(sa, sb, env, sum(ba*ba), cutoff, n, ja, jb, a, b, rp, e, w)
       if (n == 0) return
+      if (sorted) call sort_pairs(sa, sb, env, sum(ba*ba), .true., n, ja, jb, a, b, rp, e, w)
       m = VL*((n + VL - 1)/VL)
       do i = n + 1, m
          a(i) = a(n); b(i) = b(n); rp(i) = rp(n); e(i) = e(n)

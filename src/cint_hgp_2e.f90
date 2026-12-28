@@ -36,7 +36,7 @@ module cint_hgp_2e
    use cint_2e, only: int2e_cart, int2e_sph
    use cint_workspace, only: cint_ws
    use cint_rotaxis_lanes, only: VL, int64
-   use cint_pair_lanes, only: shell_t, load_shells, zero_block, prim_pairs, pair_weights, &
+   use cint_pair_lanes, only: shell_t, load_shells, zero_block, prim_pairs, sort_pairs, pair_weights, &
                               NF_KIND, KIND_D
    use cint_hgp_kernels, only: hgp_kernel, hgp_has_class, hgp_lanes, HGP_LMAX
    implicit none
@@ -174,10 +174,10 @@ contains
       real(dp) :: kp(8*(np + VL - 1)), emin(np), kcd((np + VL - 1)*nw), bp(6*np), kab(np*nw)
       integer  :: n, m, at
 
-      call bra_pairs(a, b, env, cutoff, np, bp, kab, n)
+      call bra_pairs(a, b, env, cutoff, np, .true., bp, kab, n)
       p%n = n
       if (n == 0) return
-      call ket_pairs(a, b, a%r, env, cutoff, np, NL, kp, emin, kcd, n)
+      call ket_pairs(a, b, a%r, env, cutoff, np, .true., NL, kp, emin, kcd, n)
       p%nkb = (n + NL - 1)/NL
       m = NL*p%nkb
       at = 0
@@ -204,17 +204,20 @@ contains
    end subroutine cint_pairs_free
 
    ! The quartet from the table, packed.  False for a quartet the table cannot
-   ! serve, which is then left to int2e_hgp_cart/sph.
-   function int2e_hgp_pairs(out, shls, pairs, omega, sph, has_value) result(done)
+   ! serve, which is then left to int2e_hgp_cart/sph.  Primitive quartets whose estimated size
+   ! is below exp(-cutoff) are left out, if it is given and below the table's
+   ! own; see sort_pairs.
+   function int2e_hgp_pairs(out, shls, pairs, omega, sph, has_value, cutoff) result(done)
       real(dp), intent(inout) :: out(0:*)
       integer,  intent(in)    :: shls(0:3)
       type(cint_pairs_t), intent(in) :: pairs
       real(dp), intent(in)    :: omega
       logical,  intent(in)    :: sph
       logical,  intent(out)   :: has_value
+      real(dp), intent(in), optional :: cutoff
       logical  :: done
       integer  :: ij, kl, t, perm(0:3), dims(0:3), nf(0:3), nctr(0:3), x
-      real(dp) :: ow
+      real(dp) :: ow, cut
 
       has_value = .false.
       done = .false.
@@ -224,6 +227,8 @@ contains
       if (pairs%pair(ij)%n < 0 .or. pairs%pair(kl)%n < 0) return
       if (all(pairs%pair(ij)%rank == KIND_D) .and. all(pairs%pair(kl)%rank == KIND_D)) return
       done = .true.
+      cut = pairs%cutoff
+      if (present(cutoff)) cut = min(cut, cutoff)
       ow = 0.0_dp
       if (omega > 0.0_dp) ow = 1.0_dp/omega**2
 
@@ -245,10 +250,10 @@ contains
          if (t < 0) then
             perm = perm([2, 3, 0, 1])
             call from_table(out, dims, perm, pairs%pair(kl), pairs%pair(ij), pairs%data, &
-                            pairs%cutoff, ow, sph, has_value)
+                            cut, ow, sph, has_value)
          else
             call from_table(out, dims, perm, pairs%pair(ij), pairs%pair(kl), pairs%data, &
-                            pairs%cutoff, ow, sph, has_value)
+                            cut, ow, sph, has_value)
          end if
       end if
       if (.not. has_value) out(0:product(dims) - 1) = 0.0_dp
@@ -376,10 +381,10 @@ contains
          error stop "cint_hgp_2e: quartet beyond the generated classes"
       end if
 
-      call bra_pairs(a, b, env, cutoff, npb, bp, kab, nbra)
+      call bra_pairs(a, b, env, cutoff, npb, .false., bp, kab, nbra)
       if (nbra == 0) return
       nlane = hgp_lanes(code)
-      call ket_pairs(c, d, a%r, env, cutoff, npk, nlane, kp, emin, kcd, nket)
+      call ket_pairs(c, d, a%r, env, cutoff, npk, .false., nlane, kp, emin, kcd, nket)
       if (nket == 0) return
 
       call hgp_kernel(code, nbra, ncb, bp, kab, (nket + nlane - 1)/nlane, nck, kp, emin, kcd, &
@@ -457,12 +462,14 @@ contains
    end subroutine scatter
 
    ! The bra pair table, a column each over the pairs: p, 1/(2p), P - A and
-   ! mu R^2; and the weights.
-   subroutine bra_pairs(sa, sb, env, cutoff, np, bp, kab, nbra)
+   ! mu R^2; and the weights.  If sorted, -ln(size) of sort_pairs for mu R^2,
+   ! here and in ket_pairs.
+   subroutine bra_pairs(sa, sb, env, cutoff, np, sorted, bp, kab, nbra)
       type(shell_t), intent(in) :: sa, sb
       real(dp), intent(in)    :: env(0:*)
       real(dp), intent(in)  :: cutoff
       integer,  intent(in)  :: np
+      logical,  intent(in)  :: sorted
       real(dp), intent(out) :: bp(*), kab(*)
       integer,  intent(out) :: nbra
       integer  :: i, n, ja(np+VL), jb(np+VL)
@@ -472,6 +479,7 @@ contains
       call prim_pairs(sa, sb, env, sum(ba*ba), cutoff, n, ja, jb, a, b, rp, eab, w)
       nbra = n
       if (n == 0) return
+      if (sorted) call sort_pairs(sa, sb, env, sum(ba*ba), .false., n, ja, jb, a, b, rp, eab, w)
       !$omp simd
       do i = 1, n
          bp(i)       = a(i) + b(i)
@@ -488,11 +496,12 @@ contains
    ! blocks of nlane lanes: q, 1/(2q), Q - C and Q - A.  The lanes past nket
    ! repeat the last primitive with no weight.  emin is the smallest nu R^2
    ! in a block, which is what a bra primitive is screened against.
-   subroutine ket_pairs(sc, sd, ra, env, cutoff, np, nlane, kp, emin, kcd, nket)
+   subroutine ket_pairs(sc, sd, ra, env, cutoff, np, sorted, nlane, kp, emin, kcd, nket)
       type(shell_t), intent(in) :: sc, sd
       real(dp), intent(in)    :: env(0:*)
       real(dp), intent(in)  :: ra(3), cutoff
       integer,  intent(in)  :: np, nlane
+      logical,  intent(in)  :: sorted
       real(dp), intent(out) :: kp(*), emin(*), kcd(*)
       integer,  intent(out) :: nket
       integer  :: i, n, m, jc(np + VL), jd(np + VL)
@@ -503,6 +512,7 @@ contains
       call prim_pairs(sc, sd, env, sum(dc*dc), cutoff, n, jc, jd, c, d, rq, ecd, w)
       nket = n
       if (n == 0) return
+      if (sorted) call sort_pairs(sc, sd, env, sum(dc*dc), .false., n, jc, jd, c, d, rq, ecd, w)
       m = nlane*((n + nlane - 1)/nlane)
       do i = n + 1, m
          c(i) = c(n); d(i) = d(n); rq(i) = rq(n); ecd(i) = ecd(n)

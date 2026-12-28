@@ -22,7 +22,8 @@
 ! driver's column and component bookkeeping is most easily wrong.
 !
 ! Each quartet runs a second time from the shell-pair table, with room for all
-! pairs and with room for half of them.
+! pairs and with room for half of them, and a third with a cutoff that leaves
+! out primitive integrals: what is lost is held against their number.
 !
 ! The recurrences themselves are checked before this, in Python, against a
 ! McMurchie-Davidson reference: scripts/hgp/check_numeric.py.
@@ -56,10 +57,11 @@ program hgp_check
    real(dp), parameter :: TOL = 1.0e-12_dp
    real(dp), parameter :: ABS_FLOOR = 1.0e-14_dp
    integer  :: ncmp, nbad, nq, nskip, nshown, ntab, nleft
-   real(dp) :: worst
+   real(dp) :: worst, wcut
+   real(dp), parameter :: CUT = 16.0_dp
    character(len=96) :: wat
 
-   ntab = 0; nleft = 0
+   ntab = 0; nleft = 0; wcut = 0.0_dp
    ncmp = 0; nbad = 0; nq = 0; nskip = 0; worst = 0.0_dp; wat = "(none)"
 
    call reference_bases()
@@ -73,6 +75,8 @@ program hgp_check
    print '(A,I0)',        "  over tolerance  : ", nbad
    if (nbad > 0) stop 1
    if (ntab == 0 .or. nleft == 0) stop 1
+   print '(A,F8.4,A)',     "  low cutoff      : ", wcut, " exp(-cutoff) lost per primitive quartet, at most"
+   if (wcut <= 0.0_dp .or. wcut > 1.0_dp) stop 1
    print '(A)', "  RESULT: PASS (Obara-Saika/HGP reproduces Rys)"
 
 contains
@@ -224,7 +228,7 @@ contains
       integer, intent(in) :: stride
       character(len=*), intent(in) :: label
       integer :: i, j, k, l, sph, shls(0:3), dims(0:3), n, natm
-      real(dp), allocatable :: rys(:), rot(:)
+      real(dp), allocatable :: rys(:), rot(:), low(:)
       logical :: hv1, hv2
       type(cint_pairs_t) :: pairs(2)
       integer :: it
@@ -251,7 +255,7 @@ contains
                     cint_cgto_cart(k, bas), cint_cgto_cart(l, bas)]
          end if
          n = product(dims)
-         allocate(rys(0:n-1), rot(0:n-1))
+         allocate(rys(0:n-1), rot(0:n-1), low(0:n-1))
          rys = 0.0_dp; rot = 0.0_dp
          if (sph == 1) then
             hv1 = int2e_sph(rys, dims, shls, atm, natm, bas, nbas, env, ws)
@@ -267,17 +271,27 @@ contains
             if (int2e_hgp_pairs(rot, shls, pairs(it), env(PTR_RANGE_OMEGA), sph == 1, hv2)) then
                ntab = ntab + 1
                call compare(rys, rot, n, label // ", table", sph, shls)
+               if (it == 1) then
+                  if (.not. int2e_hgp_pairs(low, shls, pairs(1), env(PTR_RANGE_OMEGA), sph == 1, hv2, CUT)) stop 1
+                  wcut = max(wcut, maxval(abs(low - rot))*exp(CUT)/nprim(shls))
+               end if
             else
                nleft = nleft + 1
             end if
          end do
-         deallocate(rys, rot)
+         deallocate(rys, rot, low)
       end do
       end do
       end do
       end do
       end do
    end subroutine sweep
+
+   ! Primitive quartets of a shell quartet
+   pure real(dp) function nprim(shls)
+      integer, intent(in) :: shls(0:3)
+      nprim = real(product(bas(BAS_SLOTS*shls + NPRIM_OF)), dp)
+   end function nprim
 
    subroutine compare(a, b, n, label, sph, shls)
       real(dp), intent(in) :: a(0:), b(0:)

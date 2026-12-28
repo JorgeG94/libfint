@@ -12,13 +12,16 @@ module cint_pair_lanes
    implicit none
    private
 
-   public :: shell_t, load_shells, zero_block, prim_pairs, pair_weights
+   public :: shell_t, load_shells, zero_block, prim_pairs, sort_pairs, pair_weights
 
    ! Kind ranks, as both sets of generated kernels have them.
    integer, parameter, public :: KIND_S = 0, KIND_P = 1, KIND_L = 2, KIND_D = 3
 
    ! Components of a shell, by kind rank s, p, L, d.
    integer, parameter, public :: NF_KIND(0:3) = [1, 3, 4, 6]
+
+   ! sqrt(2 pi^(5/2))
+   real(dp), parameter :: SQRT_TWO_PI_52 = 5.914967172795612_dp
 
    ! One shell of the quartet, as the driver sees it.  `rank` is the kind
    ! rank the kernels are ordered by; `ntype` the number of coefficient
@@ -146,6 +149,62 @@ contains
          end do
       end do
    end subroutine prim_pairs
+
+   ! The pairs of prim_pairs in the order of their size, the largest first, and
+   ! eab = -ln(size) in place of mu R^2.  The product of two pairs' sizes
+   ! estimates the largest integral their primitives give, or with `nabla` the
+   ! largest derivative: weights, 2 pi^(5/2)/sqrt(p + q) shared between the two
+   ! as (4pq)^(-1/4), and for every power of r - A the pair's extent about A.
+   subroutine sort_pairs(sa, sb, env, r2, nabla, n, ja, jb, a, b, rp, eab, w)
+      type(shell_t), intent(in) :: sa, sb
+      real(dp), intent(in)    :: env(0:*), r2
+      logical,  intent(in)    :: nabla
+      integer,  intent(in)    :: n
+      integer,  intent(inout) :: ja(*), jb(*)
+      real(dp), intent(inout) :: a(*), b(*), rp(*), eab(*), w(*)
+      real(dp) :: k(n, 0:sa%ntype*sb%ntype - 1, sa%nctr*sb%nctr), e(n), x, xa, xb
+      integer  :: order(n), i, j, m, ta, tb, la, lb
+
+      call pair_weights(sa, sb, env, n, ja, jb, w, n, k)
+      do i = 1, n
+         xa = max(b(i)*rp(i)*sqrt(r2), sqrt(0.5_dp*rp(i)))
+         xb = max(a(i)*rp(i)*sqrt(r2), sqrt(0.5_dp*rp(i)))
+         x = 0.0_dp
+         do tb = 0, sb%ntype - 1
+            lb = power(sb, tb)
+            do ta = 0, sa%ntype - 1
+               la = power(sa, ta)
+               x = max(x, maxval(abs(k(i, ta + sa%ntype*tb, :)))*xa**la*xb**lb)
+            end do
+         end do
+         if (nabla) x = x*2.0_dp*max(a(i)*xa, b(i)*xb)
+         e(i) = -log(max(x*SQRT_TWO_PI_52*sqrt(sqrt(0.5_dp*rp(i))), 1.0e-300_dp))
+      end do
+      do i = 1, n
+         m = i
+         do j = i - 1, 1, -1
+            if (e(order(j)) <= e(i)) exit
+            order(j + 1) = order(j)
+            m = j
+         end do
+         order(m) = i
+      end do
+      ja(:n) = ja(order)
+      jb(:n) = jb(order)
+      a(:n) = a(order)
+      b(:n) = b(order)
+      rp(:n) = rp(order)
+      eab(:n) = e(order)
+      w(:n) = w(order)
+   contains
+      pure integer function power(s, t)
+         type(shell_t), intent(in) :: s
+         integer, intent(in) :: t
+         power = s%rank
+         if (s%rank == KIND_L) power = t
+         if (s%rank == KIND_D) power = 2
+      end function power
+   end subroutine sort_pairs
 
    ! k(pair, ta + ntype_a*tb, ci + nctr_a*cj) = w c_a(ta,ci) c_b(tb,cj), with
    ! the shells' normalisation in it.

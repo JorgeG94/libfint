@@ -87,6 +87,11 @@ times faster with it than through `int2e_ip1` (`doc/GRAD4.md`). They too take a
 table of the shell pairs as an optional last argument, a
 `libcint_grad4_pairs_t` from `libcint_grad4_pairs_init`.
 
+With a table, the calls for integrals and gradients also take a `cutoff`:
+primitive integrals estimated to be below `exp(-cutoff)` are left out. A caller
+who knows the density a quartet meets can pass `ln(density/threshold)`, which
+saves most with long contractions such as STO-3G.
+
 ## Integrals libcint does not have, or has only in part
 
 | module procedure | what it is |
