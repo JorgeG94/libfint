@@ -35,7 +35,7 @@ module cint_hgp_2e
    use cint_envs, only: PTR_RANGE_OMEGA
    use cint_2e, only: int2e_cart, int2e_sph
    use cint_workspace, only: cint_ws
-   use cint_rotaxis_lanes, only: VL
+   use cint_rotaxis_lanes, only: VL, int64
    use cint_pair_lanes, only: shell_t, load_shells, zero_block, prim_pairs, pair_weights, &
                               NF_KIND, KIND_D
    use cint_hgp_kernels, only: hgp_kernel, hgp_has_class, hgp_lanes, HGP_LMAX
@@ -43,6 +43,31 @@ module cint_hgp_2e
    private
 
    public :: int2e_hgp_cart, int2e_hgp_sph, hgp_supported
+   public :: cint_pairs_t, cint_pairs_init, cint_pairs_free, int2e_hgp_pairs
+
+   ! One shell pair of the table, the higher kind first.  `n` is the number of
+   ! primitive pairs that survive the cutoff, or -1 for a pair that is not in
+   ! the table; `at` is where each of its arrays starts in the table's data.
+   type :: pair_t
+      integer  :: n = -1, nkb = 0
+      integer  :: first = 0
+      integer  :: rank(2) = 0, nctr(2) = 0
+      real(dp) :: r(3) = 0.0_dp, ab(3) = 0.0_dp
+      integer(int64) :: bp = 0, kab = 0, kp = 0, kcd = 0, emin = 0
+   end type pair_t
+
+   ! What the kernels need of every shell pair, computed once.  Read-only after
+   ! cint_pairs_init, so one table serves all threads.  It holds for the atm,
+   ! bas and env it was made from; only omega may change after.
+   type :: cint_pairs_t
+      private
+      real(dp) :: cutoff = 0.0_dp
+      type(pair_t), allocatable :: pair(:)
+      real(dp),     allocatable :: data(:)
+   end type cint_pairs_t
+
+   ! The lanes of every class but dddd, which the table leaves out.
+   integer, parameter :: NL = 4
 
    real(dp), parameter :: PI = 3.14159265358979323846_dp
    real(dp), parameter :: TWO_PI_52 = 2.0_dp * PI**2 * sqrt(PI)
@@ -87,6 +112,191 @@ contains
       end if
       has_value = hgp_drv(out, dims, shls, atm, bas, env, .true.)
    end function int2e_hgp_sph
+
+   ! The table of all shell pairs i >= j.  A pair beyond d is left out, and so
+   ! is every pair past `max_words` numbers of data; int2e_hgp_pairs says so
+   ! for a quartet that needs one.
+   subroutine cint_pairs_init(pairs, atm, bas, nbas, env, max_words)
+      type(cint_pairs_t), intent(out) :: pairs
+      integer,  intent(in) :: nbas
+      integer,  intent(in) :: atm(0:), bas(0:)
+      real(dp), intent(in) :: env(0:)
+      integer(int64), intent(in) :: max_words
+      real(dp), allocatable :: grown(:)
+      type(shell_t) :: sh(0:3)
+      integer  :: i, j, ij, a, b, np, m, nw
+      integer(int64) :: used, need
+
+      allocate (pairs%pair(nbas*(nbas + 1)/2))
+      allocate (pairs%data(min(max_words, 4096_int64)))
+      used = 0
+      ij = 0
+      do i = 0, nbas - 1
+         do j = 0, i
+            ij = ij + 1
+            if (.not. hgp_supported([i, j, i, j], bas)) cycle
+            call load_shells([i, j, i, j], atm, bas, env, HGP_LMAX, sh, pairs%cutoff)
+            a = 0; b = 1
+            if (sh(0)%rank < sh(1)%rank) then
+               a = 1; b = 0
+            end if
+            np = sh(a)%nprim*sh(b)%nprim
+            m = NL*((np + NL - 1)/NL)
+            nw = sh(a)%ntype*sh(b)%ntype*sh(a)%nctr*sh(b)%nctr
+            need = 6*np + np*nw + 5*m + m*nw + m/NL
+            if (used + need > max_words) return
+            if (used + need > size(pairs%data, kind=int64)) then
+               allocate (grown(min(max_words, 2*(used + need))))
+               grown(:used) = pairs%data(:used)
+               call move_alloc(grown, pairs%data)
+            end if
+            associate (p => pairs%pair(ij))
+               p%first = merge(i, j, a == 0)
+               p%rank = [sh(a)%rank, sh(b)%rank]
+               p%nctr = [sh(a)%nctr, sh(b)%nctr]
+               p%r = sh(a)%r
+               p%ab = sh(a)%r - sh(b)%r
+               call fill_pair(sh(a), sh(b), env, pairs%cutoff, np, nw, p, pairs%data(used + 1:used + need), used)
+            end associate
+         end do
+      end do
+   end subroutine cint_pairs_init
+
+   ! One pair's arrays, for either side of a quartet, at the start of `data`.
+   subroutine fill_pair(a, b, env, cutoff, np, nw, p, data, used)
+      type(shell_t), intent(in) :: a, b
+      real(dp), intent(in) :: env(0:)
+      real(dp), intent(in) :: cutoff
+      integer,  intent(in) :: np, nw
+      type(pair_t), intent(inout) :: p
+      real(dp), intent(inout) :: data(:)
+      integer(int64), intent(inout) :: used
+      real(dp) :: kp(8*(np + VL - 1)), emin(np), kcd((np + VL - 1)*nw), bp(6*np), kab(np*nw)
+      integer  :: n, m, at
+
+      call bra_pairs(a, b, env, cutoff, np, bp, kab, n)
+      p%n = n
+      if (n == 0) return
+      call ket_pairs(a, b, a%r, env, cutoff, np, NL, kp, emin, kcd, n)
+      p%nkb = (n + NL - 1)/NL
+      m = NL*p%nkb
+      at = 0
+      call put(bp(:6*n), p%bp)
+      call put(kab(:n*nw), p%kab)
+      call put(kp(:5*m), p%kp)
+      call put(kcd(:m*nw), p%kcd)
+      call put(emin(:p%nkb), p%emin)
+      used = used + at
+   contains
+      subroutine put(x, offset)
+         real(dp), intent(in) :: x(:)
+         integer(int64), intent(out) :: offset
+         offset = used + at + 1
+         data(at + 1:at + size(x)) = x
+         at = at + size(x)
+      end subroutine put
+   end subroutine fill_pair
+
+   subroutine cint_pairs_free(pairs)
+      type(cint_pairs_t), intent(inout) :: pairs
+      if (allocated(pairs%pair)) deallocate (pairs%pair)
+      if (allocated(pairs%data)) deallocate (pairs%data)
+   end subroutine cint_pairs_free
+
+   ! The quartet from the table, packed.  False for a quartet the table cannot
+   ! serve, which is then left to int2e_hgp_cart/sph.
+   function int2e_hgp_pairs(out, shls, pairs, omega, sph, has_value) result(done)
+      real(dp), intent(inout) :: out(0:*)
+      integer,  intent(in)    :: shls(0:3)
+      type(cint_pairs_t), intent(in) :: pairs
+      real(dp), intent(in)    :: omega
+      logical,  intent(in)    :: sph
+      logical,  intent(out)   :: has_value
+      logical  :: done
+      integer  :: ij, kl, t, perm(0:3), dims(0:3), nf(0:3), nctr(0:3), x
+      real(dp) :: ow
+
+      has_value = .false.
+      done = .false.
+      if (.not. allocated(pairs%pair) .or. omega < 0.0_dp) return
+      ij = pair_index(shls(0), shls(1))
+      kl = pair_index(shls(2), shls(3))
+      if (pairs%pair(ij)%n < 0 .or. pairs%pair(kl)%n < 0) return
+      if (all(pairs%pair(ij)%rank == KIND_D) .and. all(pairs%pair(kl)%rank == KIND_D)) return
+      done = .true.
+      ow = 0.0_dp
+      if (omega > 0.0_dp) ow = 1.0_dp/omega**2
+
+      perm = [0, 1, 2, 3]
+      if (pairs%pair(ij)%first /= shls(0)) perm(0:1) = [1, 0]
+      if (pairs%pair(kl)%first /= shls(2)) perm(2:3) = [3, 2]
+      associate (p => pairs%pair(ij), q => pairs%pair(kl))
+         t = (4*p%rank(1) + p%rank(2)) - (4*q%rank(1) + q%rank(2))
+         ! two equal pairs may go either way round: the fewer blocks the better
+         if (t == 0) t = q%n*p%nkb - p%n*q%nkb
+         nf = NF_KIND([p%rank, q%rank])
+         if (sph) where ([p%rank, q%rank] == KIND_D) nf = 5
+         nctr = [p%nctr, q%nctr]
+      end associate
+      do x = 0, 3
+         dims(perm(x)) = nf(x)*nctr(x)
+      end do
+      if (pairs%pair(ij)%n > 0 .and. pairs%pair(kl)%n > 0) then
+         if (t < 0) then
+            perm = perm([2, 3, 0, 1])
+            call from_table(out, dims, perm, pairs%pair(kl), pairs%pair(ij), pairs%data, &
+                            pairs%cutoff, ow, sph, has_value)
+         else
+            call from_table(out, dims, perm, pairs%pair(ij), pairs%pair(kl), pairs%data, &
+                            pairs%cutoff, ow, sph, has_value)
+         end if
+      end if
+      if (.not. has_value) out(0:product(dims) - 1) = 0.0_dp
+   end function int2e_hgp_pairs
+
+   pure integer function pair_index(i, j) result(ij)
+      integer, intent(in) :: i, j
+      ij = max(i, j)*(max(i, j) + 1)/2 + min(i, j) + 1
+   end function pair_index
+
+   ! The canonical quartet of bra pair p and ket pair q.
+   subroutine from_table(out, dims, perm, p, q, data, cutoff, ow, sph, has_value)
+      real(dp), intent(inout) :: out(0:*)
+      integer,  intent(in)    :: dims(0:3), perm(0:3)
+      type(pair_t), intent(in) :: p, q
+      real(dp), intent(in)    :: data(*), cutoff, ow
+      logical,  intent(in)    :: sph
+      logical,  intent(out)   :: has_value
+      real(dp) :: kp(NL*q%nkb, 8), ca(3)
+      real(dp) :: blk((NF_KIND(q%rank(1))*NF_KIND(q%rank(2)) + VL - 1)* &
+                      NF_KIND(p%rank(1))*NF_KIND(p%rank(2))*product(p%nctr)*product(q%nctr))
+      integer  :: i, x, m, rk(0:3)
+      integer(int64) :: at
+
+      ! the ket's columns, and Q - A, which is the one that knows the bra
+      m = NL*q%nkb
+      ca = q%r - p%r
+      do x = 1, 5
+         at = q%kp - 1 + (x - 1)*m
+         !$omp simd
+         do i = 1, m
+            kp(i, x) = data(at + i)
+         end do
+      end do
+      do x = 1, 3
+         at = q%kp - 1 + (x + 1)*m
+         !$omp simd
+         do i = 1, m
+            kp(i, x + 5) = ca(x) + data(at + i)
+         end do
+      end do
+
+      rk = [p%rank, q%rank]
+      call hgp_kernel(1000*rk(0) + 100*rk(1) + 10*rk(2) + rk(3), p%n, product(p%nctr), &
+                      data(p%bp), data(p%kab), q%nkb, product(q%nctr), kp, data(q%emin), data(q%kcd), &
+                      p%ab, q%ab, cutoff, ow, sph, blk, has_value)
+      if (has_value) call unpack_block(blk, out, dims, perm, rk, [p%nctr, q%nctr], sph)
+   end subroutine from_table
 
    ! ---------------------------------------------------------------------
    !
@@ -155,7 +365,7 @@ contains
       real(dp) :: kp(8*(npk + VL - 1)), emin(npk), kcd((npk + VL - 1)*ntk*nck)
       ! the kernel leaves the ket components in columns of whole lanes
       real(dp) :: blk((NF_KIND(c%rank)*NF_KIND(d%rank) + VL - 1)*NF_KIND(a%rank)*NF_KIND(b%rank)*ncb*nck)
-      integer  :: rk(0:3), nf(0:3), nbra, nket, nl, code, ld, lb
+      integer  :: rk(0:3), nbra, nket, nlane, code
 
       has_value = .false.
       rk = [a%rank, b%rank, c%rank, d%rank]
@@ -166,20 +376,29 @@ contains
 
       call bra_pairs(a, b, env, cutoff, npb, bp, kab, nbra)
       if (nbra == 0) return
-      nl = hgp_lanes(code)
-      call ket_pairs(c, d, a%r, env, cutoff, npk, nl, kp, emin, kcd, nket)
+      nlane = hgp_lanes(code)
+      call ket_pairs(c, d, a%r, env, cutoff, npk, nlane, kp, emin, kcd, nket)
       if (nket == 0) return
 
-      call hgp_kernel(code, nbra, ncb, bp, kab, (nket + nl - 1)/nl, nck, kp, emin, kcd, &
+      call hgp_kernel(code, nbra, ncb, bp, kab, (nket + nlane - 1)/nlane, nck, kp, emin, kcd, &
                       a%r - b%r, c%r - d%r, cutoff, ow, sph, blk, has_value)
-      if (.not. has_value) return
+      if (has_value) call unpack_block(blk, out, dims, perm, rk, [a%nctr, b%nctr, c%nctr, d%nctr], sph)
+   end subroutine quartet
+
+   ! A kernel's result to the caller's layout.
+   subroutine unpack_block(blk, out, dims, perm, rk, nctr, sph)
+      real(dp), intent(in)  :: blk(*)
+      real(dp), intent(inout) :: out(0:*)
+      integer,  intent(in)  :: dims(0:3), perm(0:3), rk(0:3), nctr(0:3)
+      logical,  intent(in)  :: sph
+      integer :: nf(0:3), ld, lb
 
       nf = NF_KIND(rk)
       lb = VL*((nf(2)*nf(3) + VL - 1)/VL)*nf(0)*nf(1)
       if (sph) where (rk == KIND_D) nf = 5
       ld = VL*((nf(2)*nf(3) + VL - 1)/VL)
-      call scatter(blk, ld, lb, out, dims, perm, nf, [a%nctr, b%nctr, c%nctr, d%nctr])
-   end subroutine quartet
+      call scatter(blk, ld, lb, out, dims, perm, nf, nctr)
+   end subroutine unpack_block
 
    ! blk(ld, a + nf_a*b) per contraction, lb apart, the ket components c
    ! fastest, to the caller's layout.  Canonical position m holds original
@@ -264,14 +483,14 @@ contains
    end subroutine bra_pairs
 
    ! The ket pair table, in columns whose length m is a whole number of
-   ! blocks of nl lanes: q, 1/(2q), Q - C and Q - A.  The lanes past nket
+   ! blocks of nlane lanes: q, 1/(2q), Q - C and Q - A.  The lanes past nket
    ! repeat the last primitive with no weight.  emin is the smallest nu R^2
    ! in a block, which is what a bra primitive is screened against.
-   subroutine ket_pairs(sc, sd, ra, env, cutoff, np, nl, kp, emin, kcd, nket)
+   subroutine ket_pairs(sc, sd, ra, env, cutoff, np, nlane, kp, emin, kcd, nket)
       type(shell_t), intent(in) :: sc, sd
       real(dp), intent(in)    :: env(0:*)
       real(dp), intent(in)  :: ra(3), cutoff
-      integer,  intent(in)  :: np, nl
+      integer,  intent(in)  :: np, nlane
       real(dp), intent(out) :: kp(*), emin(*), kcd(*)
       integer,  intent(out) :: nket
       integer  :: i, n, m, jc(np + VL), jd(np + VL)
@@ -282,7 +501,7 @@ contains
       call prim_pairs(sc, sd, env, sum(dc*dc), cutoff, n, jc, jd, c, d, rq, ecd, w)
       nket = n
       if (n == 0) return
-      m = nl*((n + nl - 1)/nl)
+      m = nlane*((n + nlane - 1)/nlane)
       do i = n + 1, m
          c(i) = c(n); d(i) = d(n); rq(i) = rq(n); ecd(i) = ecd(n)
          jc(i) = jc(n); jd(i) = jd(n); w(i) = 0.0_dp
@@ -300,8 +519,8 @@ contains
          kp(i + 7*m) = ca(3) + y*dc(3)
          w(i) = TWO_PI_52*w(i)
       end do
-      do i = 1, m/nl
-         emin(i) = minval(ecd(nl*(i-1)+1:nl*i))
+      do i = 1, m/nlane
+         emin(i) = minval(ecd(nlane*(i-1)+1:nlane*i))
       end do
       call pair_weights(sc, sd, env, m, jc, jd, w, m, kcd)
    end subroutine ket_pairs

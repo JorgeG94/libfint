@@ -21,6 +21,9 @@
 ! L-shell basis of l_shell_check, packed, because an L shell is where the
 ! driver's column and component bookkeeping is most easily wrong.
 !
+! Each quartet runs a second time from the shell-pair table, with room for all
+! pairs and with room for half of them.
+!
 ! The recurrences themselves are checked before this, in Python, against a
 ! McMurchie-Davidson reference: scripts/hgp/check_numeric.py.
 !
@@ -33,7 +36,9 @@ program hgp_check
    use cint_workspace, only: cint_ws
    use cint_test_systems
    use cint_2e, only: int2e_cart, int2e_sph
-   use cint_hgp_2e, only: int2e_hgp_cart, int2e_hgp_sph, hgp_supported
+   use cint_hgp_2e, only: int2e_hgp_cart, int2e_hgp_sph, hgp_supported, &
+                          cint_pairs_t, cint_pairs_init, int2e_hgp_pairs
+   use iso_fortran_env, only: int64
    use cint_hgp_kernels, only: HGP_LMAX
    implicit none
 
@@ -50,10 +55,11 @@ program hgp_check
    ! comparison is absolute.
    real(dp), parameter :: TOL = 1.0e-12_dp
    real(dp), parameter :: ABS_FLOOR = 1.0e-14_dp
-   integer  :: ncmp, nbad, nq, nskip, nshown
+   integer  :: ncmp, nbad, nq, nskip, nshown, ntab, nleft
    real(dp) :: worst
    character(len=96) :: wat
 
+   ntab = 0; nleft = 0
    ncmp = 0; nbad = 0; nq = 0; nskip = 0; worst = 0.0_dp; wat = "(none)"
 
    call reference_bases()
@@ -61,10 +67,12 @@ program hgp_check
    call l_shells()
 
    print '(A,I0,A,I0,A)', "  quartets        : ", nq, "  (", nskip, " beyond the generated l, skipped)"
+   print '(A,I0,A,I0,A)', "  from the table  : ", ntab, "  (", nleft, " left to the direct path)"
    print '(A,I0)',        "  values compared : ", ncmp
    print '(A,ES10.2,A,A)',"  worst scaled    : ", worst, "   at ", trim(wat)
    print '(A,I0)',        "  over tolerance  : ", nbad
    if (nbad > 0) stop 1
+   if (ntab == 0 .or. nleft == 0) stop 1
    print '(A)', "  RESULT: PASS (Obara-Saika/HGP reproduces Rys)"
 
 contains
@@ -218,9 +226,13 @@ contains
       integer :: i, j, k, l, sph, shls(0:3), dims(0:3), n, natm
       real(dp), allocatable :: rys(:), rot(:)
       logical :: hv1, hv2
+      type(cint_pairs_t) :: pairs(2)
+      integer :: it
 
       natm = size(atm) / ATM_SLOTS
       nshown = 0
+      call cint_pairs_init(pairs(1), atm, bas, nbas, env, huge(0_int64)/4)
+      call cint_pairs_init(pairs(2), atm, bas, nbas, env, int(20*nbas, int64))
       do sph = 0, 1
       do i = 0, nbas-1, stride
       do j = 0, nbas-1, stride
@@ -250,6 +262,15 @@ contains
          end if
          nq = nq + 1
          call compare(rys, rot, n, label, sph, shls)
+         do it = 1, 2
+            rot = -7.0_dp
+            if (int2e_hgp_pairs(rot, shls, pairs(it), env(PTR_RANGE_OMEGA), sph == 1, hv2)) then
+               ntab = ntab + 1
+               call compare(rys, rot, n, label // ", table", sph, shls)
+            else
+               nleft = nleft + 1
+            end if
+         end do
          deallocate(rys, rot)
       end do
       end do

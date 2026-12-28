@@ -1,5 +1,5 @@
 !
-! A Fock build: the four two-electron paths compared where it matters, and
+! A Fock build: the two-electron paths compared where it matters, and
 ! the only check that runs any of them under OpenMP.
 !
 ! Schwarz-screened, threaded over shell quartets, with the same density and
@@ -40,7 +40,8 @@ program fock_bench
    use cint_workspace, only: cint_ws
    use cint_2e, only: int2e_sph
    use cint_rotaxis_2e, only: int2e_rotaxis_sph, rotaxis_supported
-   use cint_hgp_2e, only: int2e_hgp_sph, hgp_supported
+   use cint_hgp_2e, only: int2e_hgp_sph, hgp_supported, cint_pairs_t, cint_pairs_init, int2e_hgp_pairs
+   use iso_fortran_env, only: int64
    !$ use omp_lib
    implicit none
 
@@ -51,9 +52,10 @@ program fock_bench
    real(dp), allocatable :: dm(:,:), fk(:,:,:), q(:), fref(:,:)
    integer,  allocatable :: pi(:), pj(:)
    integer   :: npair, nwat, dpol, only, ipath, i, j, nthr
-   real(dp)  :: t0, t1, tsec(0:3), dmax, scal, rel, worst
+   real(dp)  :: t0, t1, tsec(0:4), dmax, scal, rel, worst
    character(len=16) :: arg
-   character(len=8), parameter :: pname(0:3) = ["rys     ", "rotaxis ", "hgp     ", "hybrid  "]
+   character(len=8), parameter :: pname(0:4) = ["rys     ", "rotaxis ", "hgp     ", "hybrid  ", "hgp+tab "]
+   type(cint_pairs_t) :: pairs
 
    nwat = 12; dpol = 1; only = 0; worst = 0.0_dp
    if (command_argument_count() >= 1) then
@@ -78,9 +80,10 @@ program fock_bench
    call schwarz()
    print '(A,I0,A,I0,A)', "  shell pairs ", npair, " of ", nbas*(nbas+1)/2, " survive screening"
 
-   do ipath = 0, 3
+   do ipath = 0, 4
       if (only /= 0 .and. ipath /= only-1) cycle
       t0 = wall()
+      if (ipath == 4) call cint_pairs_init(pairs, atm, bas, nbas, env, 2_int64**27)
       call fock(ipath)
       t1 = wall()
       tsec(ipath) = t1 - t0
@@ -106,7 +109,7 @@ program fock_bench
          print '(A,ES10.2)', "  RESULT: FAIL, worst scaled difference ", worst
          stop 1
       end if
-      print '(A,ES10.2,A)', "  RESULT: PASS (four paths agree to ", worst, " scaled)"
+      print '(A,ES10.2,A)', "  RESULT: PASS (all paths agree to ", worst, " scaled)"
    end if
 
 contains
@@ -191,6 +194,14 @@ contains
             hv = int2e_hgp_sph(buf, dims, shls, atm, natm, bas, nbas, env, ws)
          else
             hv = int2e_sph(buf, dims, shls, atm, natm, bas, nbas, env, ws)
+         end if
+      case (4)
+         if (.not. int2e_hgp_pairs(buf, shls, pairs, 0.0_dp, .true., hv)) then
+            if (hgp_supported(shls, bas)) then
+               hv = int2e_hgp_sph(buf, dims, shls, atm, natm, bas, nbas, env, ws)
+            else
+               hv = int2e_sph(buf, dims, shls, atm, natm, bas, nbas, env, ws)
+            end if
          end if
       case default
          if (rotaxis_supported(shls, bas)) then
