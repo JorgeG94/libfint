@@ -63,6 +63,7 @@ module libcint_fortran
     use cint_4c1e,        only: int4c1e_cart, int4c1e_sph, int4c1e_ip1_cart, int4c1e_ip1_sph
     use cint_1e_points,   only: int1e_points_cart, int1e_points_sph, int1e_points_pot_cart, int1e_points_pot_sph, &
                                 int1e_points_grad_cart, int1e_points_grad_sph, libcint_1e_points_ncomp => points_ncomp
+    use cint_1e_moments,  only: int1e_moments_cart, int1e_moments_sph, libcint_solid_harmonics => solid_harmonics
     ! The scalar ECP integrals. libcint has no ECP code at all, so the C-backed
     ! twin of this module cannot offer these and a caller that wants them has
     ! to be built against this backend -- which is what `ECP_AVAILABLE` on the
@@ -219,6 +220,7 @@ module libcint_fortran
     public :: libcint_1e_points_cart, libcint_1e_points_sph, libcint_1e_points_ncomp
     public :: libcint_1e_points_pot_cart, libcint_1e_points_pot_sph
     public :: libcint_1e_points_grad_cart, libcint_1e_points_grad_sph
+    public :: libcint_1e_moments_cart, libcint_1e_moments_sph, libcint_solid_harmonics
     public :: libcint_2e_rotaxis_cart, libcint_2e_rotaxis_sph, libcint_rotaxis_supported
     public :: libcint_2e_hgp_cart, libcint_2e_hgp_sph, libcint_hgp_supported
     public :: libcint_2e_ip1_rotaxis_cart, libcint_2e_ip1_rotaxis_sph
@@ -1059,6 +1061,48 @@ contains
         end select
         ret = merge(1_ip, 0_ip, hv)
     end function run1e_points
+
+    ! <i| U_lm(r - c) |j> for l = 0..lmax, (lmax+1)**2 blocks one after the
+    ! other, U_lm at l*l + l + m counted from zero.  With P_l^m free of the
+    ! Condon-Shortley phase,
+    !
+    !    U_lm = r^l P_l^|m|(cos theta) / (l+|m|)! * cos(m phi), m >= 0
+    !                                             * sin(|m| phi), m < 0
+    !
+    ! so U_1 = (y/2, z, x/2).  libcint_solid_harmonics(r, lmax, u) gives the
+    ! functions themselves.
+    function run1e_moments(cart, buf, shls, atm, natm, bas, nbas, env, c, lmax) result(ret)
+        logical,     intent(in) :: cart
+        integer(ip), intent(in) :: natm, nbas, lmax
+        integer(ip), intent(in),  target :: shls(2)
+        integer(ip), intent(in),  target :: atm(0:LIBCINT_ATM_SLOTS*natm - 1)
+        integer(ip), intent(in),  target :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
+        real(dp),    intent(in),  target :: env(*)
+        real(dp),    intent(in) :: c(3)
+        real(dp),    intent(out) :: buf(*)
+        integer(ip) :: ret
+        integer :: dims(0:3), fshls(0:1), i, n, nenv
+        logical :: hv
+
+        call ws_bind_opt()
+        dims = 1
+        do i = 0, 1
+            fshls(i) = shls(i+1)
+            if (cart) then
+                dims(i) = cint_cgto_cart(fshls(i), bas)
+            else
+                dims(i) = cint_cgto_spheric(fshls(i), bas)
+            end if
+        end do
+        n = product(dims) * (lmax+1)**2
+        nenv = env_extent(shls, 2_ip, atm, natm, bas, nbas)
+        if (cart) then
+            hv = int1e_moments_cart(buf(1:n), dims, fshls, atm, natm, bas, nbas, env(1:nenv), ws, c, lmax)
+        else
+            hv = int1e_moments_sph(buf(1:n), dims, fshls, atm, natm, bas, nbas, env(1:nenv), ws, c, lmax)
+        end if
+        ret = merge(1_ip, 0_ip, hv)
+    end function run1e_moments
 
     ! The second derivatives of the fitting integrals a density-fitted Hessian
     ! is built from: four three-centre `(ij|P)` kernels and two two-centre
@@ -3554,6 +3598,34 @@ contains
         ret = run1e_points(POINTS_GRAD, .false., shls, atm, natm, bas, nbas, env, &
                            npt, xyz, a, rank, dens=dens, w=w, gi=gi, gj=gj, gpt=gpt)
     end function libcint_1e_points_grad_sph
+
+    function libcint_1e_moments_cart(buf, shls, atm, natm, bas, nbas, env, c, lmax) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        real(dp), intent(in) :: c(3)
+        integer(ip), intent(in) :: lmax
+        integer(ip) :: ret
+        ret = run1e_moments(.true., buf, shls, atm, natm, bas, nbas, env, c, lmax)
+    end function libcint_1e_moments_cart
+
+    function libcint_1e_moments_sph(buf, shls, atm, natm, bas, nbas, env, c, lmax) result(ret)
+        real(dp), intent(out) :: buf(*)
+        integer(ip), intent(in) :: shls(2)
+        integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
+        integer(ip), intent(in) :: natm
+        integer(ip), intent(in) :: bas(LIBCINT_BAS_SLOTS, *)
+        integer(ip), intent(in) :: nbas
+        real(dp), intent(in) :: env(*)
+        real(dp), intent(in) :: c(3)
+        integer(ip), intent(in) :: lmax
+        integer(ip) :: ret
+        ret = run1e_moments(.false., buf, shls, atm, natm, bas, nbas, env, c, lmax)
+    end function libcint_1e_moments_sph
 
     function libcint_2e_ipip1_cart(buf, shls, atm, natm, bas, nbas, env, opt) result(ret)
         real(dp), intent(out) :: buf(*)

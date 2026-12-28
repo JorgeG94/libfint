@@ -43,6 +43,7 @@ set(cintFortranSrc
   cint_1e_spinor.f90
   cint_1e_grids.f90
   cint_1e_points.f90
+  cint_1e_moments.f90
   cint_g2e_unrolled.f90
   cint_g2e.f90
   cint_g4c1e.f90

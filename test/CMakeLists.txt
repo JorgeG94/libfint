@@ -252,6 +252,12 @@ target_link_libraries(points_check cint fint fint_test_systems m)
 target_include_directories(points_check PRIVATE ${PROJECT_BINARY_DIR}/include)
 add_test(NAME points_check COMMAND $<TARGET_FILE:points_check>)
 
+# Moments in solid harmonics to order 45.
+add_executable(moments_check moments_check.F90)
+target_link_libraries(moments_check cint fint fint_test_systems m)
+target_include_directories(moments_check PRIVATE ${PROJECT_BINARY_DIR}/include)
+add_test(NAME moments_check COMMAND $<TARGET_FILE:moments_check>)
+
 # A Fock build over all four two-electron paths: a benchmark, and the only
 # check that runs any of them under OpenMP.  Registered at a small size;
 # `fock_bench <nwaters> <d:0|1>` scales it up for measurement.
