@@ -616,8 +616,9 @@ contains
       end do
    end subroutine make_tables
 
+   ! Not pure: nvfortran takes no directives in pure procedures.
    ! R(tuv), from s(m) = (-2q)^m F_m: R^m(t+1) = x R^{m+1}(t) + t R^{m+1}(t-1).
-   pure subroutine hermite_potentials(n, no, nt, rec, x, s, r)
+   subroutine hermite_potentials(n, no, nt, rec, x, s, r)
       integer,  intent(in)    :: n, no, nt, rec(4, 0:nt-1)
       real(dp), intent(in)    :: x(NBLK, 3), s(NBLK, 0:no)
       real(dp), intent(inout) :: r(NBLK, 0:nt-1)
