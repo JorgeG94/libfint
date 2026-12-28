@@ -27,12 +27,13 @@ program grad4_check
    real(dp), parameter :: TOL = 1.0e-12_dp
    real(dp), parameter :: ABS_FLOOR = 1.0e-14_dp
    integer  :: ncmp, nbad, nq, nskip, nshown
-   real(dp) :: worst
+   real(dp) :: worst, wcut
+   real(dp), parameter :: CUT = 16.0_dp
    character(len=96) :: wat
    integer :: nseed
    integer, allocatable :: seed(:)
 
-   ncmp = 0; nbad = 0; nq = 0; nskip = 0; worst = 0.0_dp; wat = "(none)"
+   ncmp = 0; nbad = 0; nq = 0; nskip = 0; worst = 0.0_dp; wcut = 0.0_dp; wat = "(none)"
    call random_seed(size=nseed)
    allocate(seed(nseed)); seed = 20261227
    call random_seed(put=seed)
@@ -45,7 +46,8 @@ program grad4_check
    print '(A,I0)',        "  values compared : ", ncmp
    print '(A,ES10.2,A,A)',"  worst scaled    : ", worst, "   at ", trim(wat)
    print '(A,I0)',        "  over tolerance  : ", nbad
-   if (nbad > 0) stop 1
+   print '(A,F8.4,A)',    "  low cutoff      : ", wcut, " exp(-cutoff) lost per primitive quartet and density, at most"
+   if (nbad > 0 .or. wcut <= 0.0_dp .or. wcut > 1.0_dp) stop 1
    print '(A)', "  RESULT: PASS (the contracted gradients reproduce Rys)"
 
 contains
@@ -190,7 +192,8 @@ contains
    end subroutine add_shell
 
    ! Every quartet of the current basis at the given stride, both layouts,
-   ! without a shell-pair table, with one, and with an empty one.
+   ! without a shell-pair table, with one, and with an empty one; and with a
+   ! cutoff that leaves out primitives, what is lost held against their number.
    subroutine sweep(stride, label)
       integer, intent(in) :: stride
       character(len=*), intent(in) :: label
@@ -198,8 +201,8 @@ contains
       real(dp) :: ref(3, 0:3), got(3, 0:3), scale, om
       real(dp), allocatable :: gam(:,:,:,:), g(:)
       type(libcint_grad4_pairs_t) :: pairs, empty
-      real(dp) :: tab(3, 0:3, 2)
-      integer  :: ret(2)
+      real(dp) :: tab(3, 0:3, 3)
+      integer  :: ret(2), low
       logical  :: hv
 
       natm = size(atm) / ATM_SLOTS
@@ -247,10 +250,12 @@ contains
             hv = libcint_2e_grad4_sph(got, g, shls, atm, natm, bas, nbas, env) /= 0
             ret(1) = libcint_2e_grad4_sph(tab(:, :, 1), g, shls, atm, natm, bas, nbas, env, pairs)
             ret(2) = libcint_2e_grad4_sph(tab(:, :, 2), g, shls, atm, natm, bas, nbas, env, empty)
+            low = libcint_2e_grad4_sph(tab(:, :, 3), g, shls, atm, natm, bas, nbas, env, pairs, CUT)
          else
             hv = libcint_2e_grad4_cart(got, g, shls, atm, natm, bas, nbas, env) /= 0
             ret(1) = libcint_2e_grad4_cart(tab(:, :, 1), g, shls, atm, natm, bas, nbas, env, pairs)
             ret(2) = libcint_2e_grad4_cart(tab(:, :, 2), g, shls, atm, natm, bas, nbas, env, empty)
+            low = libcint_2e_grad4_cart(tab(:, :, 3), g, shls, atm, natm, bas, nbas, env, pairs, CUT)
          end if
          nq = nq + 1
          do x = 0, 3
@@ -261,6 +266,8 @@ contains
             end do
          end do
          if (any((ret /= 0) .neqv. hv)) nbad = nbad + 1
+         if (low == 0 .and. any(tab(:, :, 3) /= 0.0_dp)) nbad = nbad + 1
+         wcut = max(wcut, maxval(abs(tab(:, :, 3) - tab(:, :, 1)))*exp(CUT)/(sum(abs(g))*nprim(shls)))
          deallocate(gam, g)
       end do
       end do
@@ -315,6 +322,12 @@ contains
          scale = max(scale, sum(abs(w*buf((ax-1)*n:ax*n-1))))
       end do
    end subroutine one_centre
+
+   ! Primitive quartets of a shell quartet
+   pure real(dp) function nprim(shls)
+      integer, intent(in) :: shls(0:3)
+      nprim = real(product(bas(BAS_SLOTS*shls + NPRIM_OF)), dp)
+   end function nprim
 
    subroutine compare(a, b, scale, label, sph, shls, m)
       real(dp), intent(in) :: a, b, scale

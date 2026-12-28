@@ -1871,7 +1871,14 @@ contains
     end subroutine libcint_pairs_free
 
     ! libcint_2e_hgp_* with the shell pairs from a table.
-    function libcint_2e_hgp_pairs_cart(buf, shls, atm, natm, bas, nbas, env, pairs) result(ret)
+    !
+    ! `cutoff` leaves out the primitive integrals that are estimated to be below
+    ! exp(-cutoff), contraction coefficients included; for the gradient, their
+    ! derivatives.  A caller who knows the density the quartet meets can give a
+    ! low one: ln(density/threshold).  It is for this call alone, may be below
+    ! the least value PTR_EXPCUTOFF takes, and does nothing above the table's
+    ! own or for a quartet that is not in the table.
+    function libcint_2e_hgp_pairs_cart(buf, shls, atm, natm, bas, nbas, env, pairs, cutoff) result(ret)
         real(dp), intent(out) :: buf(*)
         integer(ip), intent(in) :: shls(4)
         integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
@@ -1880,16 +1887,17 @@ contains
         integer(ip), intent(in) :: nbas
         real(dp), intent(in) :: env(*)
         type(libcint_pairs_t), intent(in) :: pairs
+        real(dp), intent(in), optional :: cutoff
         integer(ip) :: ret
         logical :: hv
-        if (int2e_hgp_pairs(buf, shls, pairs%table, env(PTR_RANGE_OMEGA + 1), .false., hv)) then
+        if (int2e_hgp_pairs(buf, shls, pairs%table, env(PTR_RANGE_OMEGA + 1), .false., hv, cutoff)) then
             ret = merge(1_ip, 0_ip, hv)
         else
             ret = run2e_alt(.true., .false., buf, shls, atm, natm, bas, nbas, env)
         end if
     end function libcint_2e_hgp_pairs_cart
 
-    function libcint_2e_hgp_pairs_sph(buf, shls, atm, natm, bas, nbas, env, pairs) result(ret)
+    function libcint_2e_hgp_pairs_sph(buf, shls, atm, natm, bas, nbas, env, pairs, cutoff) result(ret)
         real(dp), intent(out) :: buf(*)
         integer(ip), intent(in) :: shls(4)
         integer(ip), intent(in) :: atm(LIBCINT_ATM_SLOTS, *)
@@ -1898,9 +1906,10 @@ contains
         integer(ip), intent(in) :: nbas
         real(dp), intent(in) :: env(*)
         type(libcint_pairs_t), intent(in) :: pairs
+        real(dp), intent(in), optional :: cutoff
         integer(ip) :: ret
         logical :: hv
-        if (int2e_hgp_pairs(buf, shls, pairs%table, env(PTR_RANGE_OMEGA + 1), .true., hv)) then
+        if (int2e_hgp_pairs(buf, shls, pairs%table, env(PTR_RANGE_OMEGA + 1), .true., hv, cutoff)) then
             ret = merge(1_ip, 0_ip, hv)
         else
             ret = run2e_alt(.false., .false., buf, shls, atm, natm, bas, nbas, env)
@@ -2021,8 +2030,8 @@ contains
     !> quartet screened out.
     !>
     !> With `pairs`, from libcint_grad4_pairs_init, the shell pairs come from
-    !> that table.
-    function libcint_2e_grad4_cart(grad, gam, shls, atm, natm, bas, nbas, env, pairs) result(ret)
+    !> that table.  `cutoff` is as for libcint_2e_hgp_pairs_*.
+    function libcint_2e_grad4_cart(grad, gam, shls, atm, natm, bas, nbas, env, pairs, cutoff) result(ret)
         real(dp), intent(out) :: grad(3, 4)
         real(dp), intent(in) :: gam(*)
         integer(ip), intent(in) :: shls(4)
@@ -2031,12 +2040,13 @@ contains
         integer(ip), intent(in) :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
         real(dp), intent(in) :: env(*)
         type(libcint_grad4_pairs_t), intent(in), optional :: pairs
+        real(dp), intent(in), optional :: cutoff
         integer(ip) :: ret
         integer :: fshls(0:3), i, n, nenv
         logical :: hv
         fshls = int(shls)
         if (present(pairs)) then
-            if (int2e_grad4_pairs(grad, gam, fshls, pairs%table, env(PTR_RANGE_OMEGA + 1), .false., hv)) then
+            if (int2e_grad4_pairs(grad, gam, fshls, pairs%table, env(PTR_RANGE_OMEGA + 1), .false., hv, cutoff)) then
                 ret = merge(1_ip, 0_ip, hv)
                 return
             end if
@@ -2049,7 +2059,7 @@ contains
         ret = merge(1_ip, 0_ip, int2e_grad4_cart(grad, gam(1:n), fshls, atm, natm, bas, nbas, env(1:nenv)))
     end function libcint_2e_grad4_cart
 
-    function libcint_2e_grad4_sph(grad, gam, shls, atm, natm, bas, nbas, env, pairs) result(ret)
+    function libcint_2e_grad4_sph(grad, gam, shls, atm, natm, bas, nbas, env, pairs, cutoff) result(ret)
         real(dp), intent(out) :: grad(3, 4)
         real(dp), intent(in) :: gam(*)
         integer(ip), intent(in) :: shls(4)
@@ -2058,12 +2068,13 @@ contains
         integer(ip), intent(in) :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
         real(dp), intent(in) :: env(*)
         type(libcint_grad4_pairs_t), intent(in), optional :: pairs
+        real(dp), intent(in), optional :: cutoff
         integer(ip) :: ret
         integer :: fshls(0:3), i, n, nenv
         logical :: hv
         fshls = int(shls)
         if (present(pairs)) then
-            if (int2e_grad4_pairs(grad, gam, fshls, pairs%table, env(PTR_RANGE_OMEGA + 1), .true., hv)) then
+            if (int2e_grad4_pairs(grad, gam, fshls, pairs%table, env(PTR_RANGE_OMEGA + 1), .true., hv, cutoff)) then
                 ret = merge(1_ip, 0_ip, hv)
                 return
             end if
