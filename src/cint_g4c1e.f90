@@ -94,51 +94,51 @@ contains
       end do
 
       do k = 0, lk - 1
-         call raise(s(:,k+1,0,0), s(:,k,0,0), pk)
-         if (k > 0) call add(s(:,k+1,0,0), s(:,k-1,0,0), k*b)
+         call raise(li, b, s(:,k+1,0,0), s(:,k,0,0), pk)
+         if (k > 0) call add(li, s(:,k+1,0,0), s(:,k-1,0,0), k*b)
       end do
 
       do l = 0, ll - 1
          do k = 0, lk
-            call raise(s(:,k,l+1,0), s(:,k,l,0), pl)
-            if (k > 0) call add(s(:,k,l+1,0), s(:,k-1,l,0), k*b)
-            if (l > 0) call add(s(:,k,l+1,0), s(:,k,l-1,0), l*b)
+            call raise(li, b, s(:,k,l+1,0), s(:,k,l,0), pl)
+            if (k > 0) call add(li, s(:,k,l+1,0), s(:,k-1,l,0), k*b)
+            if (l > 0) call add(li, s(:,k,l+1,0), s(:,k,l-1,0), l*b)
          end do
       end do
 
       do j = 0, lj - 1
          do l = 0, ll
             do k = 0, lk
-               call raise(s(:,k,l,j+1), s(:,k,l,j), pj)
-               if (k > 0) call add(s(:,k,l,j+1), s(:,k-1,l,j), k*b)
-               if (l > 0) call add(s(:,k,l,j+1), s(:,k,l-1,j), l*b)
-               if (j > 0) call add(s(:,k,l,j+1), s(:,k,l,j-1), j*b)
+               call raise(li, b, s(:,k,l,j+1), s(:,k,l,j), pj)
+               if (k > 0) call add(li, s(:,k,l,j+1), s(:,k-1,l,j), k*b)
+               if (l > 0) call add(li, s(:,k,l,j+1), s(:,k,l-1,j), l*b)
+               if (j > 0) call add(li, s(:,k,l,j+1), s(:,k,l,j-1), j*b)
             end do
          end do
       end do
-
-   contains
-
-      ! the (P-A) and 1/2p i terms of one raise
-      pure subroutine raise(up, x, px)
-         real(dp), intent(inout) :: up(0:li)
-         real(dp), intent(in)    :: x(0:li), px
-         integer :: m
-         up(0) = px * x(0)
-         do m = 1, li
-            up(m) = px * x(m) + m*b * x(m-1)
-         end do
-      end subroutine raise
-
-      pure subroutine add(up, x, c)
-         real(dp), intent(inout) :: up(0:li)
-         real(dp), intent(in)    :: x(0:li), c
-         integer :: m
-         do m = 0, li
-            up(m) = up(m) + c * x(m)
-         end do
-      end subroutine add
-
    end subroutine raise_all
+
+   ! the (P-A) and 1/2p i terms of one raise
+   pure subroutine raise(n, b, up, x, px)
+      integer,  intent(in)    :: n
+      real(dp), intent(in)    :: b
+      real(dp), intent(inout) :: up(0:n)
+      real(dp), intent(in)    :: x(0:n), px
+      integer :: m
+      up(0) = px * x(0)
+      do m = 1, n
+         up(m) = px * x(m) + m*b * x(m-1)
+      end do
+   end subroutine raise
+
+   pure subroutine add(n, up, x, c)
+      integer,  intent(in)    :: n
+      real(dp), intent(inout) :: up(0:n)
+      real(dp), intent(in)    :: x(0:n), c
+      integer :: m
+      do m = 0, n
+         up(m) = up(m) + c * x(m)
+      end do
+   end subroutine add
 
 end module cint_g4c1e
