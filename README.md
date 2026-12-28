@@ -85,6 +85,7 @@ times faster with it than through `int2e_ip1` (`doc/GRAD4.md`).
 | `libcint_1e_points_pot_cart/sph` | from a density block, the potential and its derivatives at each point, damped the same way |
 | `libcint_1e_points_grad_cart/sph` | from a density block, the gradient on both shells and on each point |
 | `libcint_1e_moments_cart/sph` | moments about any centre in real scaled solid harmonics, every order up to the one asked for |
+| `libcint_1e_ovlp_quad_cart/sph`, `libcint_1e_kin_quad_cart/sph` | overlap and kinetic energy in quadruple precision |
 
 ## Building
 
