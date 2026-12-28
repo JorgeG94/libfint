@@ -264,7 +264,8 @@ contains
       real(dp), intent(inout) :: out(0:*)
       integer,  intent(in)    :: dims(0:3), perm(0:3)
       type(pair_t), intent(in) :: p, q
-      real(dp), intent(in)    :: data(*), cutoff, ow
+      real(dp), intent(in), contiguous :: data(:)
+      real(dp), intent(in)    :: cutoff, ow
       logical,  intent(in)    :: sph
       logical,  intent(out)   :: has_value
       real(dp) :: kp(NL*q%nkb, 8), ca(3)
@@ -293,7 +294,8 @@ contains
 
       rk = [p%rank, q%rank]
       call hgp_kernel(1000*rk(0) + 100*rk(1) + 10*rk(2) + rk(3), p%n, product(p%nctr), &
-                      data(p%bp), data(p%kab), q%nkb, product(q%nctr), kp, data(q%emin), data(q%kcd), &
+                      data(p%bp:p%kab - 1), data(p%kab:p%kp - 1), q%nkb, product(q%nctr), kp, &
+                      data(q%emin:q%emin + q%nkb - 1), data(q%kcd:q%emin - 1), &
                       p%ab, q%ab, cutoff, ow, sph, blk, has_value)
       if (has_value) call unpack_block(blk, out, dims, perm, rk, [p%nctr, q%nctr], sph)
    end subroutine from_table
