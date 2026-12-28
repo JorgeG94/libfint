@@ -4,11 +4,12 @@
 ! shells, spherical or Cartesian, and erf(omega r)/r.  See doc/GRAD4.md.
 !
 module cint_grad4_2e
+   use, intrinsic :: iso_fortran_env, only: int64
    use cint_const, only: dp
    use cint_bas, only: ANG_OF, BAS_SLOTS, cint_bas_is_sp
    use cint_envs, only: PTR_RANGE_OMEGA
    use cint_rotaxis_lanes, only: VL
-   use cint_pair_lanes, only: shell_t, load_shells, prim_pairs, pair_weights, NF_KIND, KIND_D
+   use cint_pair_lanes, only: shell_t, load_shells, prim_pairs, pair_weights, NF_KIND, KIND_L, KIND_D
    use cint_hgp_steps, only: d_from_sph
    use cint_grad4_pairs, only: to_mono, to_hermite, PAIR_L, PAIR_NCOL, PAIR_NMAIN
    use cint_grad4_kernels, only: grad4_kernel
@@ -16,6 +17,30 @@ module cint_grad4_2e
    private
 
    public :: int2e_grad4_cart, int2e_grad4_sph, grad4_supported
+   public :: grad4_pairs_t, grad4_pairs_init, grad4_pairs_free, int2e_grad4_pairs
+
+   ! One shell pair, the higher kind first.  `n` is the number of primitive
+   ! pairs that survive the cutoff, or -1 for a pair that is not in the table.
+   type :: pair_t
+      integer  :: n = -1
+      integer  :: first = 0
+      integer  :: rank(2) = 0, nctr(2) = 0
+      real(dp) :: r(3) = 0.0_dp, ab(3) = 0.0_dp
+      integer(int64) :: at = 0
+   end type pair_t
+
+   ! What the gradient needs of every shell pair, computed once.  Read-only
+   ! after grad4_pairs_init, so one table serves all threads.  It holds for the
+   ! atm, bas and env it was made from; only omega may change after.
+   type :: grad4_pairs_t
+      private
+      real(dp) :: cutoff = 0.0_dp
+      type(pair_t), allocatable :: pair(:)
+      real(dp),     allocatable :: data(:)
+   end type grad4_pairs_t
+
+   ! Numbers per primitive pair, see pair_lanes
+   integer, parameter :: NCOL = 8
 
    integer, parameter :: LMAX = 2
    real(dp), parameter :: PI = 3.14159265358979323846_dp
@@ -28,13 +53,18 @@ contains
    pure logical function grad4_supported(shls, bas, env) result(yes)
       integer,  intent(in) :: shls(0:), bas(0:)
       real(dp), intent(in) :: env(0:)
+      yes = env(PTR_RANGE_OMEGA) >= 0.0_dp .and. shells_supported(shls, bas)
+   end function grad4_supported
+
+   pure logical function shells_supported(shls, bas) result(yes)
+      integer, intent(in) :: shls(:), bas(0:)
       integer :: x
-      yes = env(PTR_RANGE_OMEGA) >= 0.0_dp
-      do x = 0, 3
+      yes = .true.
+      do x = 1, size(shls)
          if (cint_bas_is_sp(shls(x), bas)) cycle
          yes = yes .and. bas(BAS_SLOTS*shls(x) + ANG_OF) <= LMAX
       end do
-   end function grad4_supported
+   end function shells_supported
 
    ! grad(:,x) = sum over the quartet of gam(i,j,k,l) d(ij|kl)/dR_x, R_x the
    ! centre of shell shls(x).  gam is the size of the quartet's block of
@@ -69,95 +99,249 @@ contains
       logical :: has_value
 
       type(shell_t) :: sh(0:3)
-      real(dp) :: cutoff, ow, g(3, 4)
-      integer  :: a, b, c, d, t, npb, npk
+      real(dp) :: cutoff
+      integer  :: perm(0:3)
 
-      call load_shells(shls, atm, bas, env, LMAX, sh, cutoff)
-      ow = 0.0_dp
       if (env(PTR_RANGE_OMEGA) < 0.0_dp) error stop "libfint: no gradient of the short-range operator here"
-      if (env(PTR_RANGE_OMEGA) > 0.0_dp) ow = 1.0_dp/env(PTR_RANGE_OMEGA)**2
+      call load_shells(shls, atm, bas, env, LMAX, sh, cutoff)
 
       ! Canonical order: the higher kind first in each pair, the higher pair first.
-      a = 0; b = 1; c = 2; d = 3
-      if (sh(a)%rank < sh(b)%rank) then
-         a = 1; b = 0
-      end if
-      if (sh(c)%rank < sh(d)%rank) then
-         c = 3; d = 2
-      end if
-      if (4*sh(a)%rank + sh(b)%rank < 4*sh(c)%rank + sh(d)%rank) then
-         t = a; a = c; c = t
-         t = b; b = d; d = t
-      end if
-      npb = sh(a)%nprim*sh(b)%nprim
-      npk = sh(c)%nprim*sh(d)%nprim
-      call quartet(g, gam, [a, b, c, d], sh, sh(a), sh(b), sh(c), sh(d), env, cutoff, ow, sph, &
-                   sh(a)%ntype*sh(b)%ntype, sh(a)%nctr*sh(b)%nctr, npb, &
-                   sh(c)%ntype*sh(d)%ntype, sh(c)%nctr*sh(d)%nctr, npk, has_value)
-      grad = 0.0_dp
-      if (.not. has_value) return
-      grad(:, a) = g(:, 1); grad(:, b) = g(:, 2); grad(:, c) = g(:, 3); grad(:, d) = g(:, 4)
+      perm = [0, 1, 2, 3]
+      if (sh(0)%rank < sh(1)%rank) perm(0:1) = [1, 0]
+      if (sh(2)%rank < sh(3)%rank) perm(2:3) = [3, 2]
+      if (4*sh(perm(0))%rank + sh(perm(1))%rank < 4*sh(perm(2))%rank + sh(perm(3))%rank) perm = perm([2, 3, 0, 1])
+      call direct(sh(perm(0)), sh(perm(1)), sh(perm(2)), sh(perm(3)), &
+                  pair_words(sh(perm(0)), sh(perm(1))), pair_words(sh(perm(2)), sh(perm(3))))
+
+   contains
+
+      subroutine direct(a, b, c, d, nwb, nwk)
+         type(shell_t), intent(in) :: a, b, c, d
+         integer, intent(in) :: nwb, nwk
+         type(pair_t) :: p, q
+         real(dp) :: bra(nwb), ket(nwk)
+         has_value = .false.
+         grad = 0.0_dp
+         call make_pair(a, b, env, cutoff, p, bra)
+         if (p%n == 0) return
+         call make_pair(c, d, env, cutoff, q, ket)
+         if (q%n == 0) return
+         call quartet(grad, gam, perm, p, q, bra, ket, cutoff, inv_omega2(env(PTR_RANGE_OMEGA)), sph, has_value)
+      end subroutine direct
+
    end function grad4_drv
 
-   ! nt type pairs, nc contraction pairs and np primitive pairs, for the bra
-   ! (b) and the ket (k).
-   subroutine quartet(g, gam, perm, sh, a, b, c, d, env, cutoff, ow, sph, &
-                      ntb, ncb, npb, ntk, nck, npk, has_value)
+   ! The table of all shell pairs i >= j.  A pair beyond d is left out, and so
+   ! is every pair past `max_words` numbers of data; int2e_grad4_pairs says so
+   ! for a quartet that needs one.
+   subroutine grad4_pairs_init(pairs, atm, bas, nbas, env, max_words)
+      type(grad4_pairs_t), intent(out) :: pairs
+      integer,  intent(in) :: nbas
+      integer,  intent(in) :: atm(0:), bas(0:)
+      real(dp), intent(in) :: env(0:)
+      integer(int64), intent(in) :: max_words
+      real(dp), allocatable :: grown(:)
+      type(shell_t) :: sh(0:3)
+      integer  :: i, j, ij, a, b, need
+      integer(int64) :: used
+
+      allocate (pairs%pair(nbas*(nbas + 1)/2))
+      allocate (pairs%data(min(max_words, 4096_int64)))
+      used = 0
+      do i = 0, nbas - 1
+         do j = 0, i
+            ij = pair_index(i, j)
+            if (.not. shells_supported([i, j], bas)) cycle
+            call load_shells([i, j, i, j], atm, bas, env, LMAX, sh, pairs%cutoff)
+            a = 0; b = 1
+            if (sh(0)%rank < sh(1)%rank) then
+               a = 1; b = 0
+            end if
+            need = pair_words(sh(a), sh(b))
+            if (used + need > max_words) return
+            if (used + need > size(pairs%data, kind=int64)) then
+               allocate (grown(min(max_words, 2*(used + need))))
+               grown(:used) = pairs%data(:used)
+               call move_alloc(grown, pairs%data)
+            end if
+            call make_pair(sh(a), sh(b), env, pairs%cutoff, pairs%pair(ij), pairs%data(used + 1:used + need))
+            pairs%pair(ij)%first = merge(i, j, a == 0)
+            pairs%pair(ij)%at = used
+            used = used + words(pairs%pair(ij))
+         end do
+      end do
+   end subroutine grad4_pairs_init
+
+   subroutine grad4_pairs_free(pairs)
+      type(grad4_pairs_t), intent(inout) :: pairs
+      if (allocated(pairs%pair)) deallocate (pairs%pair)
+      if (allocated(pairs%data)) deallocate (pairs%data)
+   end subroutine grad4_pairs_free
+
+   ! The quartet from the table.  False for a quartet the table cannot serve,
+   ! which is then left to int2e_grad4_cart/sph.
+   function int2e_grad4_pairs(grad, gam, shls, pairs, omega, sph, has_value) result(done)
+      real(dp), intent(out) :: grad(3, 0:3)
+      real(dp), intent(in)  :: gam(0:*)
+      integer,  intent(in)  :: shls(0:3)
+      type(grad4_pairs_t), intent(in) :: pairs
+      real(dp), intent(in)  :: omega
+      logical,  intent(in)  :: sph
+      logical,  intent(out) :: has_value
+      logical :: done
+      integer :: bra, ket, perm(0:3)
+
+      has_value = .false.
+      done = .false.
+      grad = 0.0_dp
+      if (.not. allocated(pairs%pair) .or. omega < 0.0_dp) return
+      bra = pair_index(shls(0), shls(1))
+      ket = pair_index(shls(2), shls(3))
+      if (pairs%pair(bra)%n < 0 .or. pairs%pair(ket)%n < 0) return
+      done = .true.
+      if (pairs%pair(bra)%n == 0 .or. pairs%pair(ket)%n == 0) return
+
+      perm = [0, 1, 2, 3]
+      if (pairs%pair(bra)%first /= shls(0)) perm(0:1) = [1, 0]
+      if (pairs%pair(ket)%first /= shls(2)) perm(2:3) = [3, 2]
+      if (pair_code(pairs%pair(bra)%rank) < pair_code(pairs%pair(ket)%rank)) then
+         perm = perm([2, 3, 0, 1])
+         call swap(bra, ket)
+      end if
+      associate (p => pairs%pair(bra), q => pairs%pair(ket))
+         call quartet(grad, gam, perm, p, q, pairs%data(p%at + 1:p%at + words(p)), &
+                      pairs%data(q%at + 1:q%at + words(q)), pairs%cutoff, inv_omega2(omega), sph, has_value)
+      end associate
+   end function int2e_grad4_pairs
+
+   pure subroutine swap(i, j)
+      integer, intent(inout) :: i, j
+      integer :: t
+      t = i; i = j; j = t
+   end subroutine swap
+
+   pure integer function pair_index(i, j) result(ij)
+      integer, intent(in) :: i, j
+      ij = max(i, j)*(max(i, j) + 1)/2 + min(i, j) + 1
+   end function pair_index
+
+   pure integer function pair_code(rank)
+      integer, intent(in) :: rank(2)
+      pair_code = 4*rank(1) + rank(2)
+   end function pair_code
+
+   ! 1/omega**2 for erf(omega r)/r, 0 for the full Coulomb operator
+   pure real(dp) function inv_omega2(omega) result(ow)
+      real(dp), intent(in) :: omega
+      ow = 0.0_dp
+      if (omega > 0.0_dp) ow = 1.0_dp/omega**2
+   end function inv_omega2
+
+   ! Coefficient columns of a pair, an L shell having two
+   pure integer function type_pairs(rank) result(nt)
+      integer, intent(in) :: rank(2)
+      nt = merge(2, 1, rank(1) == KIND_L)*merge(2, 1, rank(2) == KIND_L)
+   end function type_pairs
+
+   ! Size of a pair's data, as made and at most
+   pure integer function words(p)
+      type(pair_t), intent(in) :: p
+      words = VL*((p%n + VL - 1)/VL)*(NCOL + 1 + type_pairs(p%rank)*product(p%nctr))
+   end function words
+
+   pure integer function pair_words(a, b)
+      type(shell_t), intent(in) :: a, b
+      pair_words = VL*((a%nprim*b%nprim + VL - 1)/VL)*(NCOL + 1 + a%ntype*b%ntype*a%nctr*b%nctr)
+   end function pair_words
+
+   ! The canonical quartet of bra pair p and ket pair q.
+   subroutine quartet(grad, gam, perm, p, q, bra, ket, cutoff, ow, sph, has_value)
+      real(dp), intent(inout) :: grad(3, 0:3)
+      real(dp), intent(in)  :: gam(0:*)
+      integer,  intent(in)  :: perm(0:3)
+      type(pair_t), intent(in) :: p, q
+      real(dp), intent(in), contiguous :: bra(:), ket(:)
+      real(dp), intent(in)  :: cutoff, ow
+      logical,  intent(in)  :: sph
+      logical,  intent(out) :: has_value
+      real(dp) :: g(3, 4)
+      integer  :: nb, nk, eb, ek
+
+      nb = (p%n + VL - 1)/VL
+      nk = (q%n + VL - 1)/VL
+      eb = VL*NCOL*nb
+      ek = VL*NCOL*nk
+      call contract(g, gam, perm, p, q, type_pairs(p%rank), product(p%nctr), nb, &
+                    bra(:eb), bra(eb + 1:eb + VL*nb), bra(eb + VL*nb + 1:), &
+                    type_pairs(q%rank), product(q%nctr), nk, &
+                    ket(:ek), ket(ek + 1:ek + VL*nk), ket(ek + VL*nk + 1:), cutoff, ow, sph, has_value)
+      if (has_value) grad(:, perm) = g
+   end subroutine quartet
+
+   ! nt type pairs, nc contraction pairs and nl lane blocks, for the bra (b)
+   ! and the ket (k), and their data as pair_lanes has it.
+   subroutine contract(g, gam, perm, p, q, ntb, ncb, nlb, bp, be, bw, &
+                       ntk, nck, nlk, kp, ke, kw, cutoff, ow, sph, has_value)
       real(dp), intent(out) :: g(3, 4)
       real(dp), intent(in)  :: gam(0:*)
       integer,  intent(in)  :: perm(0:3)
-      type(shell_t), intent(in) :: sh(0:3), a, b, c, d
-      real(dp), intent(in)  :: env(0:*)
+      type(pair_t), intent(in) :: p, q
+      integer,  intent(in)  :: ntb, ncb, nlb, ntk, nck, nlk
+      real(dp), intent(in)  :: bp(VL, NCOL, nlb), be(VL, nlb), bw(VL, ntb, nlb, ncb)
+      real(dp), intent(in)  :: kp(VL, NCOL, nlk), ke(VL, nlk), kw(VL, ntk, nlk, nck)
       real(dp), intent(in)  :: cutoff, ow
       logical,  intent(in)  :: sph
-      integer,  intent(in)  :: ntb, ncb, npb, ntk, nck, npk
       logical,  intent(out) :: has_value
 
-      real(dp) :: bp((npb + VL)*8), be(npb + VL), bw((npb + VL)*ntb*ncb)
-      real(dp) :: kp((npk + VL)*10), ke(npk + VL), kw((npk + VL)*ntk*nck)
-      real(dp) :: bl(VL, 8), wl(VL, ntb*ncb), kl(VL, 10, npk + VL), el(npk + VL), ul(VL, ntk, npk + VL, nck)
-      real(dp) :: acc(VL, 17), s(17), ab(3), cd(3), emin
-      integer  :: bc, kc, lb, nkc, nm, nab, ncd, n1, n2, nbra, nket, nbb, nkb, ib, ik, i, k, ck, cc
+      real(dp) :: bl(VL, NCOL), wl(VL, ntb, ncb)
+      real(dp) :: pl(VL, NCOL), kl(VL, 10, q%n), el(q%n), ul(VL, ntk, q%n, nck)
+      real(dp) :: acc(VL, 17), s(17), ca(3), emin, x
+      integer  :: rk(0:3), nc(0:3)
+      integer  :: bc, kc, lb, nkc, nm, nab, ncd, n1, n2, nbb, nkb, ib, ik, i, k, ck, cc
       integer  :: m, kk, nfold
       logical  :: overbra, fold
 
       has_value = .false.
-      ab = a%r - b%r
-      cd = c%r - d%r
-      call pair_table(a, b, a%r, env, cutoff, npb, .true., bp, be, bw, nbra)
-      if (nbra == 0) return
-      call pair_table(c, d, a%r, env, cutoff, npk, .false., kp, ke, kw, nket)
-      if (nket == 0) return
-
-      bc = 4*a%rank + b%rank
-      kc = 4*c%rank + d%rank
+      ca = q%r - p%r
+      rk = [p%rank, q%rank]
+      nc = [p%nctr, q%nctr]
+      bc = pair_code(p%rank)
+      kc = pair_code(q%rank)
       lb = PAIR_L(bc)
       nkc = PAIR_NCOL(kc)
       nm = PAIR_NMAIN(kc)
-      nab = NF_KIND(a%rank)*NF_KIND(b%rank)
-      ncd = NF_KIND(c%rank)*NF_KIND(d%rank)
+      nab = NF_KIND(rk(0))*NF_KIND(rk(1))
+      ncd = NF_KIND(rk(2))*NF_KIND(rk(3))
       n1 = VL*((nab + VL - 1)/VL)
       n2 = VL*((nkc + VL - 1)/VL)
 
       ! Lanes hold VL primitives of whichever pair leaves fewer blocks, and
       ! VL copies of one primitive of the other.
-      overbra = ((nbra + VL - 1)/VL)*nket <= nbra*((nket + VL - 1)/VL)
-      if (overbra) then
-         nbb = (nbra + VL - 1)/VL
-         nkb = nket
-      else
-         nbb = nbra
-         nkb = (nket + VL - 1)/VL
-      end if
+      overbra = nlb*q%n <= p%n*nlk
+      nbb = merge(nlb, p%n, overbra)
+      nkb = merge(q%n, nlk, overbra)
 
       ! Without L shells the ket's contractions share one kernel call.
       fold = nck > 1 .and. ntk == 1
       nfold = 1
       if (fold) nfold = nck
-      do ck = 1, nck
-         do ik = 1, nkb
-            call lanes(ik, .not. overbra, nket, 10, ntk, 1, ck - 1, kp, ke, kw, npk + VL, &
-                       kl(:, :, ik), ul(:, :, ik, ck), el(ik))
+      do ik = 1, nkb
+         call lanes(ik, .not. overbra, nlk, kp, ke, pl, el(ik))
+         do ck = 1, nck
+            call lane_weights(ik, .not. overbra, ntk, nlk, kw(:, :, :, ck), ul(:, :, ik, ck))
+         end do
+         !$omp simd
+         do i = 1, VL
+            kl(i, 1, ik) = pl(i, 1)
+            kl(i, 2, ik) = pl(i, 2)
+            kl(i, 3, ik) = pl(i, 3)
+            kl(i, 4, ik) = pl(i, 4)
+            kl(i, 5, ik) = pl(i, 5)
+            kl(i, 6, ik) = ca(1) + pl(i, 3)
+            kl(i, 7, ik) = ca(2) + pl(i, 4)
+            kl(i, 8, ik) = ca(3) + pl(i, 5)
+            kl(i, 9, ik) = pl(i, 6)
+            kl(i, 10, ik) = pl(i, 8)
          end do
       end do
       acc = 0.0_dp
@@ -167,15 +351,16 @@ contains
       if (.not. has_value) return
 
       do k = 1, 17
-         s(k) = 0.0_dp
+         x = 0.0_dp
          do i = 1, VL
-            s(k) = s(k) + acc(i, k)
+            x = x + acc(i, k)
          end do
+         s(k) = TWO_PI_52*x
       end do
       do k = 1, 3
-         g(k, 2) = s(k + 3) + ab(k)*s(16) + s(k + 9)
+         g(k, 2) = s(k + 3) + p%ab(k)*s(16) + s(k + 9)
          g(k, 1) = s(k) - g(k, 2)
-         g(k, 4) = -s(k + 6) + cd(k)*s(17) + s(k + 12)
+         g(k, 4) = -s(k + 6) + q%ab(k)*s(17) + s(k + 12)
          g(k, 3) = -s(k) - g(k, 4)
       end do
 
@@ -190,15 +375,18 @@ contains
          do m = 1, nfold
             kk = ck + m - 1
             do cc = 0, ncb - 1
-               call gather(gam, perm, sh, sph, mod(cc, a%nctr), cc/a%nctr, mod(kk, c%nctr), kk/c%nctr, n1, gc)
-               call to_mono(kc, n1, cd, gc, gk)
+               call gather(gam, perm, rk, nc, sph, mod(cc, nc(0)), cc/nc(0), mod(kk, nc(2)), kk/nc(2), n1, gc)
+               call to_mono(kc, n1, q%ab, gc, gk)
                call turn(gk, n1, nab, nkc, n2, gt)
-               call to_mono(bc, n2, ab, gt, ge(:, cc + 1, m))
+               call to_mono(bc, n2, p%ab, gt, ge(:, cc + 1, m))
             end do
          end do
          do ib = 1, nbb
-            call lanes(ib, overbra, nbra, 8, ntb, ncb, 0, bp, be, bw, npb + VL, bl, wl, emin)
+            call lanes(ib, overbra, nlb, bp, be, bl, emin)
             if (emin + minval(el(1:nkb)) > cutoff) cycle
+            do cc = 1, ncb
+               call lane_weights(ib, overbra, ntb, nlb, bw(:, :, :, cc), wl(:, :, cc))
+            end do
             has_value = .true.
             do m = 1, nfold
                call to_hermite(bc, n2, nkc, nm, ncb, ge(:, :, m), wl, bl, h(:, :, m), y(:, :, m))
@@ -216,7 +404,7 @@ contains
          end do
       end subroutine body
 
-   end subroutine quartet
+   end subroutine contract
 
    ! s = sum_m w(:,m) a(:,:,m)
    subroutine add_up(n, nm, a, w, s)
@@ -240,63 +428,68 @@ contains
       end do
    end subroutine add_up
 
-   ! Block ib of a pair table, in lanes.  wide: VL successive primitive pairs,
-   ! those past the last with no weight.  Otherwise VL copies of pair ib, to
-   ! go with a wide block of the other table.
-   subroutine lanes(ib, wide, n, ncol, nt, nc, c0, p, e, w, ld, pl, wl, emin)
-      integer,  intent(in)  :: ib, n, ncol, nt, nc, c0, ld
+   ! Pair block ib in lanes.  wide: VL successive primitive pairs.  Otherwise
+   ! VL copies of primitive pair ib, to go with a wide block of the other pair.
+   subroutine lanes(ib, wide, nl, p, e, pl, emin)
+      integer,  intent(in)  :: ib, nl
       logical,  intent(in)  :: wide
-      real(dp), intent(in)  :: p(ld, ncol), e(ld), w(ld, nt, 0:*)
-      real(dp), intent(out) :: pl(VL, ncol), wl(VL, nt, nc), emin
-      integer :: i, k, m, c
+      real(dp), intent(in)  :: p(VL, NCOL, nl), e(VL, nl)
+      real(dp), intent(out) :: pl(VL, NCOL), emin
+      integer :: k, m, i
       if (wide) then
-         m = VL*(ib - 1)
-         do k = 1, ncol
+         do k = 1, NCOL
+            !$omp simd
             do i = 1, VL
-               pl(i, k) = p(m + i, k)
+               pl(i, k) = p(i, k, ib)
             end do
          end do
-         do c = 1, nc
-            do k = 1, nt
-               do i = 1, VL
-                  wl(i, k, c) = w(m + i, k, c0 + c - 1)
-               end do
-            end do
-         end do
-         emin = minval(e(m + 1:min(n, m + VL)))
+         emin = minval(e(:, ib))
       else
-         do k = 1, ncol
-            do i = 1, VL
-               pl(i, k) = p(ib, k)
-            end do
+         m = (ib - 1)/VL + 1
+         i = ib - VL*(m - 1)
+         do k = 1, NCOL
+            pl(:, k) = p(i, k, m)
          end do
-         do c = 1, nc
-            do k = 1, nt
-               do i = 1, VL
-                  wl(i, k, c) = w(ib, k, c0 + c - 1)
-               end do
-            end do
-         end do
-         emin = e(ib)
+         emin = e(i, m)
       end if
    end subroutine lanes
 
+   subroutine lane_weights(ib, wide, nt, nl, w, wl)
+      integer,  intent(in)  :: ib, nt, nl
+      logical,  intent(in)  :: wide
+      real(dp), intent(in)  :: w(VL, nt, nl)
+      real(dp), intent(out) :: wl(VL, nt)
+      integer :: k, m, i
+      if (wide) then
+         do k = 1, nt
+            !$omp simd
+            do i = 1, VL
+               wl(i, k) = w(i, k, ib)
+            end do
+         end do
+      else
+         m = (ib - 1)/VL + 1
+         i = ib - VL*(m - 1)
+         do k = 1, nt
+            wl(:, k) = w(i, k, m)
+         end do
+      end if
+   end subroutine lane_weights
+
    ! One contraction's block of the density, in canonical order and Cartesian:
    ! g(ab, cd), the ab index padded to n1.
-   subroutine gather(gam, perm, sh, sph, ca, cb, cc, cd, n1, g)
+   subroutine gather(gam, perm, rk, nctr, sph, ca, cb, cc, cd, n1, g)
       real(dp), intent(in)  :: gam(0:*)
-      integer,  intent(in)  :: perm(0:3), ca, cb, cc, cd, n1
-      type(shell_t), intent(in) :: sh(0:3)
+      integer,  intent(in)  :: perm(0:3), rk(0:3), nctr(0:3), ca, cb, cc, cd, n1
       logical,  intent(in)  :: sph
       real(dp), intent(out) :: g(n1, *)
       integer :: nf(0:3), dims(0:3), ostr(0:3), s(0:3), ia, ib, ic, id, o, ob, m, n, nab, ncd
       real(dp) :: u(36*36)
 
-      nf = NF_KIND(sh%rank)
-      if (sph) where (sh%rank == KIND_D) nf = 5
-      dims = nf*sh%nctr
+      nf = NF_KIND(rk)
+      if (sph) where (rk == KIND_D) nf = 5
+      dims(perm) = nf*nctr
       ostr = [1, dims(0), dims(0)*dims(1), dims(0)*dims(1)*dims(2)]
-      nf = nf(perm)
       s = ostr(perm)
       nab = nf(0)*nf(1)
       ncd = nf(2)*nf(3)
@@ -369,23 +562,36 @@ contains
       end do
    end subroutine turn
 
-   ! A pair's table, a column each over the primitive pairs, filled to whole
-   ! lanes.  Both: p, 1/(2p), P - A.  A bra goes on with b/p, 2b, 2ab/p; a ket,
-   ! whose letters are q, c, d, with Q - o, d/q, 2cd/q.  e is mu R^2, and k the
-   ! weights, a ket's with 2 pi^(5/2) in them.
-   subroutine pair_table(sa, sb, o, env, cutoff, np, bra, t, e, k, n)
-      type(shell_t), intent(in) :: sa, sb
-      real(dp), intent(in)  :: o(3), env(0:*)
+   ! Pair p of shells a and b, and its data.
+   subroutine make_pair(a, b, env, cutoff, p, data)
+      type(shell_t), intent(in) :: a, b
+      real(dp), intent(in)  :: env(0:*)
       real(dp), intent(in)  :: cutoff
-      integer,  intent(in)  :: np
-      logical,  intent(in)  :: bra
-      real(dp), intent(out) :: t(np + VL, *), e(np + VL), k(*)
+      type(pair_t), intent(inout) :: p
+      real(dp), intent(out), contiguous :: data(:)
+      p%rank = [a%rank, b%rank]
+      p%nctr = [a%nctr, b%nctr]
+      p%r = a%r
+      p%ab = a%r - b%r
+      call pair_lanes(a, b, env, cutoff, a%nprim*b%nprim, a%ntype*b%ntype*a%nctr*b%nctr, data, p%n)
+   end subroutine make_pair
+
+   ! A pair's data over the primitive pairs, filled to whole lanes, those past
+   ! the last with no weight:
+   !   t(VL, NCOL, blocks)  p, 1/(2p), P - A, b/p, 2b, 2ab/p
+   !   e(VL, blocks)        mu R^2
+   !   w(VL, types, blocks, contractions)
+   subroutine pair_lanes(sa, sb, env, cutoff, np, nw, data, n)
+      type(shell_t), intent(in) :: sa, sb
+      real(dp), intent(in)  :: env(0:*)
+      real(dp), intent(in)  :: cutoff
+      integer,  intent(in)  :: np, nw
+      real(dp), intent(out) :: data(*)
       integer,  intent(out) :: n
-      integer  :: i, m, ja(np + VL), jb(np + VL)
-      real(dp) :: a(np + VL), b(np + VL), rp(np + VL), w(np + VL), ba(3), ao(3), y
+      integer  :: i, j, k, l, m, nt, at, ja(np + VL), jb(np + VL)
+      real(dp) :: a(np + VL), b(np + VL), rp(np + VL), e(np + VL), w(np + VL), kw(np + VL, nw), ba(3), y
 
       ba = sb%r - sa%r
-      ao = sa%r - o
       call prim_pairs(sa, sb, env, sum(ba*ba), cutoff, n, ja, jb, a, b, rp, e, w)
       if (n == 0) return
       m = VL*((n + VL - 1)/VL)
@@ -393,34 +599,36 @@ contains
          a(i) = a(n); b(i) = b(n); rp(i) = rp(n); e(i) = e(n)
          ja(i) = ja(n); jb(i) = jb(n); w(i) = 0.0_dp
       end do
-      !$omp simd private(y)
-      do i = 1, m
-         y = b(i)*rp(i)
-         t(i, 1) = a(i) + b(i)
-         t(i, 2) = 0.5_dp*rp(i)
-         t(i, 3) = y*ba(1)
-         t(i, 4) = y*ba(2)
-         t(i, 5) = y*ba(3)
+      do j = 0, m - 1, VL
+         at = NCOL*j
+         !$omp simd private(y)
+         do i = 1, VL
+            y = b(j + i)*rp(j + i)
+            data(at + i) = a(j + i) + b(j + i)
+            data(at + VL + i) = 0.5_dp*rp(j + i)
+            data(at + 2*VL + i) = y*ba(1)
+            data(at + 3*VL + i) = y*ba(2)
+            data(at + 4*VL + i) = y*ba(3)
+            data(at + 5*VL + i) = y
+            data(at + 6*VL + i) = 2.0_dp*b(j + i)
+            data(at + 7*VL + i) = 2.0_dp*a(j + i)*y
+         end do
       end do
-      if (bra) then
-         !$omp simd
-         do i = 1, m
-            t(i, 6) = b(i)*rp(i)
-            t(i, 7) = 2.0_dp*b(i)
-            t(i, 8) = 2.0_dp*a(i)*b(i)*rp(i)
+      at = NCOL*m
+      data(at + 1:at + m) = e(:m)
+      at = at + m
+      call pair_weights(sa, sb, env, m, ja, jb, w, np + VL, kw)
+      nt = sa%ntype*sb%ntype
+      do l = 0, nw/nt - 1
+         do j = 0, m - 1, VL
+            do k = 1, nt
+               do i = 1, VL
+                  data(at + i) = kw(j + i, k + nt*l)
+               end do
+               at = at + VL
+            end do
          end do
-      else
-         !$omp simd
-         do i = 1, m
-            t(i, 6) = ao(1) + t(i, 3)
-            t(i, 7) = ao(2) + t(i, 4)
-            t(i, 8) = ao(3) + t(i, 5)
-            t(i, 9) = b(i)*rp(i)
-            t(i, 10) = 2.0_dp*a(i)*b(i)*rp(i)
-            w(i) = TWO_PI_52*w(i)
-         end do
-      end if
-      call pair_weights(sa, sb, env, m, ja, jb, w, np + VL, k)
-   end subroutine pair_table
+      end do
+   end subroutine pair_lanes
 
 end module cint_grad4_2e

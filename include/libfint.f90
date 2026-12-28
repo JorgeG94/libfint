@@ -50,7 +50,8 @@ module libcint_fortran
     use cint_rotaxis_grad_2e, only: int2e_ip1_rotaxis_cart, int2e_ip1_rotaxis_sph, &
                                     rotaxis_grad_supported
     use cint_hgp_grad_2e, only: int2e_ip1_hgp_cart, int2e_ip1_hgp_sph, hgp_grad_supported
-    use cint_grad4_2e, only: int2e_grad4_cart, int2e_grad4_sph, grad4_supported
+    use cint_grad4_2e, only: int2e_grad4_cart, int2e_grad4_sph, grad4_supported, &
+                             grad4_pairs_t, grad4_pairs_init, grad4_pairs_free, int2e_grad4_pairs
     use cint_envs,      only: cint_opt_t, PTR_GRIDS
     use cint_opt,       only: cint_del_optimizer
     use cint_g1e,       only: cint_all_1e_optimizer
@@ -234,6 +235,7 @@ module libcint_fortran
     public :: libcint_rotaxis_grad_supported
     public :: libcint_2e_ip1_hgp_cart, libcint_2e_ip1_hgp_sph, libcint_hgp_grad_supported
     public :: libcint_2e_grad4_cart, libcint_2e_grad4_sph, libcint_grad4_supported
+    public :: libcint_grad4_pairs_t, libcint_grad4_pairs_init, libcint_grad4_pairs_free
     public :: libcint_3c2e_sph, libcint_2c2e_sph
     public :: libcint_3c2e_cart, libcint_2c2e_cart
     public :: libcint_2e_ip1_cart, libcint_2e_ip1_sph
@@ -329,6 +331,12 @@ module libcint_fortran
         private
         type(cint_pairs_t) :: table
     end type libcint_pairs_t
+
+    ! The same for libcint_2e_grad4_*.
+    type :: libcint_grad4_pairs_t
+        private
+        type(grad4_pairs_t) :: table
+    end type libcint_grad4_pairs_t
 
     ! Scratch, reused across calls.  One per thread: metalquicha runs OpenMP
     ! over shell pairs, and a shared workspace would have two threads bump-
@@ -2011,7 +2019,10 @@ contains
     !> that of the derivative by the centre, MINUS what int2e_ip1 has.  Ask
     !> libcint_grad4_supported first.  Returns 0, and a gradient of zero, for a
     !> quartet screened out.
-    function libcint_2e_grad4_cart(grad, gam, shls, atm, natm, bas, nbas, env) result(ret)
+    !>
+    !> With `pairs`, from libcint_grad4_pairs_init, the shell pairs come from
+    !> that table.
+    function libcint_2e_grad4_cart(grad, gam, shls, atm, natm, bas, nbas, env, pairs) result(ret)
         real(dp), intent(out) :: grad(3, 4)
         real(dp), intent(in) :: gam(*)
         integer(ip), intent(in) :: shls(4)
@@ -2019,9 +2030,17 @@ contains
         integer(ip), intent(in) :: atm(0:LIBCINT_ATM_SLOTS*natm - 1)
         integer(ip), intent(in) :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
         real(dp), intent(in) :: env(*)
+        type(libcint_grad4_pairs_t), intent(in), optional :: pairs
         integer(ip) :: ret
         integer :: fshls(0:3), i, n, nenv
+        logical :: hv
         fshls = int(shls)
+        if (present(pairs)) then
+            if (int2e_grad4_pairs(grad, gam, fshls, pairs%table, env(PTR_RANGE_OMEGA + 1), .false., hv)) then
+                ret = merge(1_ip, 0_ip, hv)
+                return
+            end if
+        end if
         n = 1
         do i = 0, 3
             n = n*cint_cgto_cart(fshls(i), bas)
@@ -2030,7 +2049,7 @@ contains
         ret = merge(1_ip, 0_ip, int2e_grad4_cart(grad, gam(1:n), fshls, atm, natm, bas, nbas, env(1:nenv)))
     end function libcint_2e_grad4_cart
 
-    function libcint_2e_grad4_sph(grad, gam, shls, atm, natm, bas, nbas, env) result(ret)
+    function libcint_2e_grad4_sph(grad, gam, shls, atm, natm, bas, nbas, env, pairs) result(ret)
         real(dp), intent(out) :: grad(3, 4)
         real(dp), intent(in) :: gam(*)
         integer(ip), intent(in) :: shls(4)
@@ -2038,9 +2057,17 @@ contains
         integer(ip), intent(in) :: atm(0:LIBCINT_ATM_SLOTS*natm - 1)
         integer(ip), intent(in) :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
         real(dp), intent(in) :: env(*)
+        type(libcint_grad4_pairs_t), intent(in), optional :: pairs
         integer(ip) :: ret
         integer :: fshls(0:3), i, n, nenv
+        logical :: hv
         fshls = int(shls)
+        if (present(pairs)) then
+            if (int2e_grad4_pairs(grad, gam, fshls, pairs%table, env(PTR_RANGE_OMEGA + 1), .true., hv)) then
+                ret = merge(1_ip, 0_ip, hv)
+                return
+            end if
+        end if
         n = 1
         do i = 0, 3
             n = n*cint_cgto_spheric(fshls(i), bas)
@@ -2048,6 +2075,31 @@ contains
         nenv = env_extent_quartet(fshls, atm, natm, bas, nbas)
         ret = merge(1_ip, 0_ip, int2e_grad4_sph(grad, gam(1:n), fshls, atm, natm, bas, nbas, env(1:nenv)))
     end function libcint_2e_grad4_sph
+
+    !> The shell-pair table for libcint_2e_grad4_*, under the same rules as
+    !> that of libcint_pairs_init.
+    subroutine libcint_grad4_pairs_init(pairs, atm, natm, bas, nbas, env, max_mb)
+        type(libcint_grad4_pairs_t), intent(out) :: pairs
+        integer(ip), intent(in) :: natm, nbas
+        integer(ip), intent(in) :: atm(0:LIBCINT_ATM_SLOTS*natm - 1)
+        integer(ip), intent(in) :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
+        real(dp), intent(in) :: env(*)
+        integer, intent(in), optional :: max_mb
+        integer :: i, nenv, mb
+
+        mb = 512
+        if (present(max_mb)) mb = max_mb
+        nenv = 0
+        do i = 0, nbas - 1
+            nenv = max(nenv, env_extent_quartet([i, i, i, i], atm, natm, bas, nbas))
+        end do
+        call grad4_pairs_init(pairs%table, atm, bas, nbas, env(1:nenv), int(mb, int64)*131072)
+    end subroutine libcint_grad4_pairs_init
+
+    subroutine libcint_grad4_pairs_free(pairs)
+        type(libcint_grad4_pairs_t), intent(inout) :: pairs
+        call grad4_pairs_free(pairs%table)
+    end subroutine libcint_grad4_pairs_free
 
     !> s, p, L and d shells, with omega >= 0.
     function libcint_grad4_supported(shls, bas, nbas, env) result(yes)

@@ -14,7 +14,8 @@ program grad4_check
    use cint_test_systems
    use cint_gen_grad2, only: int2e_ip1_cart, int2e_ip1_sph
    ! through the public wrappers, which is what a caller sees
-   use libcint_fortran, only: libcint_2e_grad4_cart, libcint_2e_grad4_sph, libcint_grad4_supported
+   use libcint_fortran, only: libcint_2e_grad4_cart, libcint_2e_grad4_sph, libcint_grad4_supported, &
+                              libcint_grad4_pairs_t, libcint_grad4_pairs_init, libcint_grad4_pairs_free
    implicit none
 
    integer, parameter :: MAXBAS = 200, NATM = 8
@@ -188,16 +189,26 @@ contains
       nbas = nbas + 1
    end subroutine add_shell
 
-   ! Every quartet of the current basis at the given stride, both layouts.
+   ! Every quartet of the current basis at the given stride, both layouts,
+   ! without a shell-pair table, with one, and with an empty one.
    subroutine sweep(stride, label)
       integer, intent(in) :: stride
       character(len=*), intent(in) :: label
       integer  :: i, j, k, l, sph, shls(0:3), d(0:3), n, natm, x, ax
-      real(dp) :: ref(3, 0:3), got(3, 0:3), scale
+      real(dp) :: ref(3, 0:3), got(3, 0:3), scale, om
       real(dp), allocatable :: gam(:,:,:,:), g(:)
+      type(libcint_grad4_pairs_t) :: pairs, empty
+      real(dp) :: tab(3, 0:3, 2)
+      integer  :: ret(2)
       logical  :: hv
 
       natm = size(atm) / ATM_SLOTS
+      ! omega may change once a table is made
+      om = env(PTR_RANGE_OMEGA)
+      env(PTR_RANGE_OMEGA) = 0.0_dp
+      call libcint_grad4_pairs_init(pairs, atm, natm, bas, nbas, env)
+      call libcint_grad4_pairs_init(empty, atm, natm, bas, nbas, env, max_mb=0)
+      env(PTR_RANGE_OMEGA) = om
       nshown = 0
       do sph = 0, 1
       do i = 0, nbas-1, stride
@@ -234,21 +245,30 @@ contains
          g = reshape(gam, [n])
          if (sph == 1) then
             hv = libcint_2e_grad4_sph(got, g, shls, atm, natm, bas, nbas, env) /= 0
+            ret(1) = libcint_2e_grad4_sph(tab(:, :, 1), g, shls, atm, natm, bas, nbas, env, pairs)
+            ret(2) = libcint_2e_grad4_sph(tab(:, :, 2), g, shls, atm, natm, bas, nbas, env, empty)
          else
             hv = libcint_2e_grad4_cart(got, g, shls, atm, natm, bas, nbas, env) /= 0
+            ret(1) = libcint_2e_grad4_cart(tab(:, :, 1), g, shls, atm, natm, bas, nbas, env, pairs)
+            ret(2) = libcint_2e_grad4_cart(tab(:, :, 2), g, shls, atm, natm, bas, nbas, env, empty)
          end if
          nq = nq + 1
          do x = 0, 3
             do ax = 1, 3
                call compare(ref(ax, x), got(ax, x), scale, label, sph, shls, 3*x + ax)
+               call compare(ref(ax, x), tab(ax, x, 1), scale, label // " table", sph, shls, 3*x + ax)
+               call compare(ref(ax, x), tab(ax, x, 2), scale, label // " empty table", sph, shls, 3*x + ax)
             end do
          end do
+         if (any((ret /= 0) .neqv. hv)) nbad = nbad + 1
          deallocate(gam, g)
       end do
       end do
       end do
       end do
       end do
+      call libcint_grad4_pairs_free(pairs)
+      call libcint_grad4_pairs_free(empty)
    end subroutine sweep
 
    ! Minus the contraction of int2e_ip1 over shells s, of dimensions d, with
