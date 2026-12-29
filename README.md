@@ -93,6 +93,25 @@ primitive integrals estimated to be below `exp(-cutoff)` are left out. A caller
 who knows the density a quartet meets can pass `ln(density/threshold)`, which
 saves most with long contractions such as STO-3G.
 
+## Effective core potentials of a whole molecule
+
+`libcint_ecp_cart/sph` and their derivatives (`libcint_ecp_ipnuc_*` and so on)
+do one shell pair at a time. For a molecule, make a `libcint_ecp_mol_t` once per
+geometry with `libcint_ecp_mol_init` and call
+
+| routine | what it adds to its result |
+|---|---|
+| `libcint_ecp_mol_matrix` | the matrix |
+| `libcint_ecp_mol_gradient` | the gradient of its sum with a density |
+| `libcint_ecp_mol_hessian` | the second derivatives of that sum |
+| `libcint_ecp_mol_deriv_matrices` | the derivatives of the matrix, for response equations |
+
+Shell pairs share their functions and radial grids there, which is 30 to 165
+times faster for the matrix of molecules of 36 to 254 functions. The local term
+is analytic and the projected one a matrix product (`cint_ecp_mol` has the
+equations). The work divides into `libcint_ecp_mol_parts(mol)` parts for threads
+or processes. `ecp_mol_check` holds it to the shell pairs at 1e-11.
+
 ## Integrals libcint does not have, or has only in part
 
 | module procedure | what it is |

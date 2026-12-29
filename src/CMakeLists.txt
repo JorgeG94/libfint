@@ -45,6 +45,7 @@ set(cintFortranSrc
   cint_1e_points.f90
   cint_1e_moments.f90
   cint_1e_quad.f90
+  cint_ecp_mol.f90
   cint_g2e_unrolled.f90
   cint_g2e.f90
   cint_g4c1e.f90
@@ -226,7 +227,7 @@ endif()
 
 # Loops over blocks of points.
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
-  set_source_files_properties(cint_1e_points.f90 PROPERTIES
+  set_source_files_properties(cint_1e_points.f90 cint_ecp_mol.f90 PROPERTIES
                               COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize;-fopenmp-simd")
 endif()
 

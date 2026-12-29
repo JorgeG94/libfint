@@ -57,7 +57,7 @@ set(LIBFINT_CHECKS
 # Fortran, through interface blocks naming the C symbols, and holds it to the
 # module bit for bit.  That covers the link names, the sizing and the
 # placement, which is what that layer does.
-foreach(chk ecp_num_check ecp_check ecp_deriv_check ecp_deriv2_check ecp_screen_check ecp_steep_check)
+foreach(chk ecp_num_check ecp_check ecp_deriv_check ecp_deriv2_check ecp_screen_check ecp_steep_check ecp_mol_check)
   add_executable(${chk} ${chk}.F90)
   target_link_libraries(${chk} fint m)
   target_include_directories(${chk} PRIVATE ${PROJECT_BINARY_DIR}/include)
