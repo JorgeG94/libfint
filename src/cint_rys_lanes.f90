@@ -13,7 +13,7 @@ module cint_rys_lanes
    use cint_g2e_unrolled_lanes
    implicit none
    private
-   public :: rys_lanes, add_lanes, add_weighted, sum_lanes
+   public :: rys_lanes, rys_lanes_g, add_lanes, add_weighted, sum_lanes
    public :: Q_AIJ, Q_AKL, Q_FAC, Q_RIJ, Q_RKL, NQ
 
    ! A primitive quartet, q(v,:): p, q, the prefactor, P and Q.
@@ -22,7 +22,7 @@ module cint_rys_lanes
 contains
 
    ! The Cartesian integrals t(v,n) of nl primitive quartets.  Lanes past nl
-   ! hold copies of the first.  False if a root search failed.
+   ! hold zeros.  False if a root search failed.
    function rys_lanes(nl, q, envs, idx, nf, g, t) result(ok)
       integer,  intent(in)    :: nl, nf
       real(dp), intent(inout) :: q(VL, NQ)
@@ -30,6 +30,25 @@ contains
       integer,  intent(in)    :: idx(*)
       real(dp), intent(inout) :: g(VL, 0:*)
       real(dp), intent(out)   :: t(VL, nf)
+      logical :: ok
+      integer :: v
+      ok = rys_lanes_g(nl, q, envs, g)
+      if (.not. ok) return
+      if (envs%g_size == 1) then
+         do v = 1, VL
+            t(v, 1) = g(v, 2)
+         end do
+      else
+         call gout(nf, envs%nrys_roots, idx, g, t)
+      end if
+   end function rys_lanes
+
+   ! Only the g array of the nl primitive quartets.
+   function rys_lanes_g(nl, q, envs, g) result(ok)
+      integer,  intent(in)    :: nl
+      real(dp), intent(inout) :: q(VL, NQ)
+      type(cint_env_vars), intent(in) :: envs
+      real(dp), intent(inout) :: g(VL, 0:*)
       logical :: ok
 
       integer  :: nr, ow, v, i, k
@@ -46,6 +65,7 @@ contains
             q(v, k) = q(1, k)
          end do
       end do
+      q(nl + 1:, Q_FAC) = 0.0_dp
 
       !$omp simd
       do v = 1, VL
@@ -83,7 +103,8 @@ contains
 
       if (envs%g_size == 1) then
          do v = 1, VL
-            t(v, 1) = w(v, 0)*fac1(v)
+            g(v, 0:1) = 1.0_dp
+            g(v, 2) = w(v, 0)*fac1(v)
          end do
          return
       end if
@@ -133,8 +154,7 @@ contains
             call transfer_4d(envs, envs%rirj(i), envs%rkrl(i), VL*i*envs%g_size, g)
          end do
       end if
-      call gout(nf, nr, idx, g, t)
-   end function rys_lanes
+   end function rys_lanes_g
 
    ! cint_g0_2e_2d for one direction, over n = lanes times roots; g starts
    ! after og, and ic and ip say which columns of b are C00 and C0P.

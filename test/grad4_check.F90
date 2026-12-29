@@ -2,7 +2,9 @@
 ! int2e_grad4 against int2e_ip1 on permuted quartets, contracted here with the
 ! same random density.  All four centres are computed, not taken from
 ! translational invariance.  The tolerance is on the scale of the sum of the
-! absolute values added up.
+! absolute values added up.  With eight or more Rys roots the four gradients of
+! int2e_ip1 themselves add up to zero only to 2e-12 of that scale, so it has a
+! tolerance of its own there.
 !
 program grad4_check
    use cint_const, only: dp
@@ -24,16 +26,16 @@ program grad4_check
    integer  :: nbas
    type(cint_ws) :: ws
 
-   real(dp), parameter :: TOL = 1.0e-12_dp
+   real(dp), parameter :: TOL = 1.0e-12_dp, TOL_HIGH = 5.0e-12_dp
    real(dp), parameter :: ABS_FLOOR = 1.0e-14_dp
-   integer  :: ncmp, nbad, nq, nskip, nshown
+   integer  :: ncmp, nbad, nq, nshown
    real(dp) :: worst, wcut
    real(dp), parameter :: CUT = 16.0_dp
    character(len=96) :: wat
    integer :: nseed
    integer, allocatable :: seed(:)
 
-   ncmp = 0; nbad = 0; nq = 0; nskip = 0; worst = 0.0_dp; wcut = 0.0_dp; wat = "(none)"
+   ncmp = 0; nbad = 0; nq = 0; worst = 0.0_dp; wcut = 0.0_dp; wat = "(none)"
    call random_seed(size=nseed)
    allocate(seed(nseed)); seed = 20261227
    call random_seed(put=seed)
@@ -42,7 +44,7 @@ program grad4_check
    call adversarial()
    call l_shells()
 
-   print '(A,I0,A,I0,A)', "  quartets        : ", nq, "  (", nskip, " beyond the generated l, skipped)"
+   print '(A,I0)', "  quartets        : ", nq
    print '(A,I0)',        "  values compared : ", ncmp
    print '(A,ES10.2,A,A)',"  worst scaled    : ", worst, "   at ", trim(wat)
    print '(A,I0)',        "  over tolerance  : ", nbad
@@ -106,7 +108,7 @@ contains
    ! The packed L-shell basis of l_shell_check: three atoms, L shells that
    ! are segmented, generally contracted and single-primitive, and a d.
    subroutine l_shells()
-      integer :: envoff
+      integer :: envoff, low
       real(dp) :: e3(3), c3(3), e2(2), c22(2,4), e1(1), cL3(3,2), cL1(1,2)
 
       allocate(atm(0:ATM_SLOTS*3-1), bas(0:BAS_SLOTS*MAXBAS-1), env(0:4000))
@@ -137,6 +139,11 @@ contains
       call add_shell(2, 2, 2, 1, e2, reshape([0.6_dp, 0.5_dp], [2,1]), .false., envoff)
       e3 = [5.0_dp, 1.2_dp, 0.35_dp]
       call add_shell(2, 1, 3, 1, e3, reshape([0.2_dp, 0.5_dp, 0.4_dp], [3,1]), .false., envoff)
+
+      low = nbas
+      call add_shell(0, 3, 2, 2, e2, reshape([0.6_dp, 0.5_dp, -0.3_dp, 0.8_dp], [2,2]), .false., envoff)
+      call sweep(1, "Lshells and f")
+      nbas = low
 
       call sweep(1, "Lshells")
       env(PTR_RANGE_OMEGA) = 0.3_dp
@@ -198,7 +205,7 @@ contains
       integer, intent(in) :: stride
       character(len=*), intent(in) :: label
       integer  :: i, j, k, l, sph, shls(0:3), d(0:3), n, natm, x, ax
-      real(dp) :: ref(3, 0:3), got(3, 0:3), scale, om
+      real(dp) :: ref(3, 0:3), got(3, 0:3), scale, om, limit
       real(dp), allocatable :: gam(:,:,:,:), g(:)
       type(libcint_grad4_pairs_t) :: pairs, empty
       real(dp) :: tab(3, 0:3, 3)
@@ -219,10 +226,7 @@ contains
       do k = 0, nbas-1, stride
       do l = 0, nbas-1, stride
          shls = [i, j, k, l]
-         if (.not. libcint_grad4_supported(shls, bas, nbas, env)) then
-            nskip = nskip + 1
-            cycle
-         end if
+         if (.not. libcint_grad4_supported(shls, bas, nbas, env)) error stop "libcint_grad4_supported"
          do x = 0, 3
             if (sph == 1) then
                d(x) = cint_cgto_spheric(shls(x), bas)
@@ -245,6 +249,7 @@ contains
                          reshape(gam, [n]), ref(:, 2), scale, gam, 2)
          call one_centre(sph, natm, [l, k, i, j], d([3, 2, 0, 1]), &
                          reshape(gam, [n]), ref(:, 3), scale, gam, 3)
+         limit = merge(TOL_HIGH, TOL, sum(bas(BAS_SLOTS*shls + ANG_OF)) > 12)
          g = reshape(gam, [n])
          if (sph == 1) then
             hv = libcint_2e_grad4_sph(got, g, shls, atm, natm, bas, nbas, env) /= 0
@@ -260,9 +265,9 @@ contains
          nq = nq + 1
          do x = 0, 3
             do ax = 1, 3
-               call compare(ref(ax, x), got(ax, x), scale, label, sph, shls, 3*x + ax)
-               call compare(ref(ax, x), tab(ax, x, 1), scale, label // " table", sph, shls, 3*x + ax)
-               call compare(ref(ax, x), tab(ax, x, 2), scale, label // " empty table", sph, shls, 3*x + ax)
+               call compare(ref(ax, x), got(ax, x), scale, label, sph, shls, 3*x + ax, limit)
+               call compare(ref(ax, x), tab(ax, x, 1), scale, label // " table", sph, shls, 3*x + ax, limit)
+               call compare(ref(ax, x), tab(ax, x, 2), scale, label // " empty table", sph, shls, 3*x + ax, limit)
             end do
          end do
          if (any((ret /= 0) .neqv. hv)) nbad = nbad + 1
@@ -329,8 +334,8 @@ contains
       nprim = real(product(bas(BAS_SLOTS*shls + NPRIM_OF)), dp)
    end function nprim
 
-   subroutine compare(a, b, scale, label, sph, shls, m)
-      real(dp), intent(in) :: a, b, scale
+   subroutine compare(a, b, scale, label, sph, shls, m, limit)
+      real(dp), intent(in) :: a, b, scale, limit
       integer,  intent(in) :: sph, shls(0:3), m
       character(len=*), intent(in) :: label
       real(dp) :: r
@@ -342,7 +347,7 @@ contains
          write(wat, '(A,A,I0,A,I0,A,I0,A,I0,A,I0,A,I0)') trim(label), " sph=", sph, &
             " quartet (", shls(0), ",", shls(1), ",", shls(2), ",", shls(3), ") m=", m
       end if
-      if (.not. r <= TOL) then
+      if (.not. r <= limit) then
          nbad = nbad + 1
          nshown = nshown + 1
          if (nshown <= 8) then
