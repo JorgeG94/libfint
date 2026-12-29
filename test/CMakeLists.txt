@@ -258,6 +258,12 @@ target_link_libraries(moments_check cint fint fint_test_systems m)
 target_include_directories(moments_check PRIVATE ${PROJECT_BINARY_DIR}/include)
 add_test(NAME moments_check COMMAND $<TARGET_FILE:moments_check>)
 
+# Three coordinates and a gradient, against differences.
+add_executable(irrrp_check irrrp_check.F90)
+target_link_libraries(irrrp_check cint fint fint_test_systems m)
+target_include_directories(irrrp_check PRIVATE ${PROJECT_BINARY_DIR}/include)
+add_test(NAME irrrp_check COMMAND $<TARGET_FILE:irrrp_check>)
+
 # Overlap and kinetic energy in quadruple precision, against 40-digit numbers.
 add_executable(quad_1e_check quad_1e_check.F90)
 target_link_libraries(quad_1e_check cint fint fint_test_systems m)

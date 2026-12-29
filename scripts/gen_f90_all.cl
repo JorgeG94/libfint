@@ -39,6 +39,7 @@
   '("int1e_pnucxp"              (p* \| nuc cross p \| ))
   '("int1e_irp"                 ( \| rc nabla \| ))
   '("int1e_irrp"                ( \| rc rc nabla \| ))
+  '("int1e_irrrp"               ( \| rc rc rc nabla \| ))
   '("int1e_irpr"                ( \| rc nabla rc \| ))
   '("int1e_ggovlp"              ( \| g g \|))
   '("int1e_ggkin"               (.5 \| g g p dot p \|))

@@ -95,6 +95,8 @@ module cint_gen_intor1
    public :: int1e_irp_optimizer
    public :: int1e_irrp_cart, int1e_irrp_sph, int1e_irrp_spinor
    public :: int1e_irrp_optimizer
+   public :: int1e_irrrp_cart, int1e_irrrp_sph, int1e_irrrp_spinor
+   public :: int1e_irrrp_optimizer
    public :: int1e_irpr_cart, int1e_irpr_sph, int1e_irpr_spinor
    public :: int1e_irpr_optimizer
    public :: int1e_ggovlp_cart, int1e_ggovlp_sph, int1e_ggovlp_spinor
@@ -4324,6 +4326,382 @@ contains
       envs%f_gout => CINTgout1e_int1e_irrp
       has_value = cint_1e_spinor_drv(out, dims, envs, ws, .false., .false., 0)
    end function int1e_irrp_spinor
+
+   ! <i|RC RC RC NABLA |j>
+   subroutine int1e_irrrp_optimizer(opt, atm, natm, bas, nbas, env)
+      type(cint_opt_t), intent(inout) :: opt
+      integer,  intent(in) :: natm, nbas
+      integer,  intent(in) :: atm(0:), bas(0:)
+      real(dp), intent(in) :: env(0:)
+      integer, parameter :: ng(0:7) = [0, 4, 0, 0, 4, 1, 1, 81]
+      call cint_all_1e_optimizer(opt, ng, atm, natm, bas, nbas, env)
+   end subroutine int1e_irrrp_optimizer
+
+   subroutine CINTgout1e_int1e_irrrp(gout, g, idx, envs, gout_empty)
+      real(dp), intent(inout) :: gout(0:*)
+      real(dp), intent(inout), target :: g(0:)
+      integer,  intent(in)    :: idx(0:*)
+      type(cint_env_vars), intent(in) :: envs
+      integer,  intent(in)    :: gout_empty
+      integer  :: nf, ix, iy, iz, n
+      integer  :: g0, g1, g2, g3, g4, g5, g6, g7
+      integer  :: g8, g9, g10, g11, g12, g13, g14, g15
+      real(dp), pointer, contiguous :: g0p(:), g1p(:), g2p(:), g3p(:), g4p(:), g5p(:)
+      real(dp), pointer, contiguous :: g6p(:), g7p(:), g8p(:), g9p(:), g10p(:), g11p(:)
+      real(dp), pointer, contiguous :: g12p(:), g13p(:), g14p(:), g15p(:)
+      real(dp) :: s(0:80)
+      real(dp) :: drj(0:2)
+
+      drj = envs%rj - envs%env(PTR_COMMON_ORIG:PTR_COMMON_ORIG+2)
+      nf = envs%nf
+      g0 = 0
+      g1 = g0 + envs%g_size * 3
+      g2 = g1 + envs%g_size * 3
+      g3 = g2 + envs%g_size * 3
+      g4 = g3 + envs%g_size * 3
+      g5 = g4 + envs%g_size * 3
+      g6 = g5 + envs%g_size * 3
+      g7 = g6 + envs%g_size * 3
+      g8 = g7 + envs%g_size * 3
+      g9 = g8 + envs%g_size * 3
+      g10 = g9 + envs%g_size * 3
+      g11 = g10 + envs%g_size * 3
+      g12 = g11 + envs%g_size * 3
+      g13 = g12 + envs%g_size * 3
+      g14 = g13 + envs%g_size * 3
+      g15 = g14 + envs%g_size * 3
+      call cint_nabla1j_1e(g, g1, g0, envs%i_l+0, envs%j_l+0, 0, envs)
+      call cint_x1j_1e(g, g2, g0, drj, envs%i_l+0, envs%j_l+1, 0, envs)
+      call cint_nabla1j_1e(g, g3, g2, envs%i_l+0, envs%j_l+0, 0, envs)
+      call cint_x1j_1e(g, g4, g0, drj, envs%i_l+0, envs%j_l+2, 0, envs)
+      call cint_nabla1j_1e(g, g5, g4, envs%i_l+0, envs%j_l+0, 0, envs)
+      call cint_x1j_1e(g, g6, g4, drj, envs%i_l+0, envs%j_l+1, 0, envs)
+      call cint_nabla1j_1e(g, g7, g6, envs%i_l+0, envs%j_l+0, 0, envs)
+      call cint_x1j_1e(g, g8, g0, drj, envs%i_l+0, envs%j_l+3, 0, envs)
+      call cint_nabla1j_1e(g, g9, g8, envs%i_l+0, envs%j_l+0, 0, envs)
+      call cint_x1j_1e(g, g10, g8, drj, envs%i_l+0, envs%j_l+1, 0, envs)
+      call cint_nabla1j_1e(g, g11, g10, envs%i_l+0, envs%j_l+0, 0, envs)
+      call cint_x1j_1e(g, g12, g8, drj, envs%i_l+0, envs%j_l+2, 0, envs)
+      call cint_nabla1j_1e(g, g13, g12, envs%i_l+0, envs%j_l+0, 0, envs)
+      call cint_x1j_1e(g, g14, g12, drj, envs%i_l+0, envs%j_l+1, 0, envs)
+      call cint_nabla1j_1e(g, g15, g14, envs%i_l+0, envs%j_l+0, 0, envs)
+      g0p(0:) => g(g0:)
+      g1p(0:) => g(g1:)
+      g2p(0:) => g(g2:)
+      g3p(0:) => g(g3:)
+      g4p(0:) => g(g4:)
+      g5p(0:) => g(g5:)
+      g6p(0:) => g(g6:)
+      g7p(0:) => g(g7:)
+      g8p(0:) => g(g8:)
+      g9p(0:) => g(g9:)
+      g10p(0:) => g(g10:)
+      g11p(0:) => g(g11:)
+      g12p(0:) => g(g12:)
+      g13p(0:) => g(g13:)
+      g14p(0:) => g(g14:)
+      g15p(0:) => g(g15:)
+
+      do n = 0, nf - 1
+         ix = idx(0+n*3)
+         iy = idx(1+n*3)
+         iz = idx(2+n*3)
+         s(0) = + g15p(ix+0)*g0p(iy+0)*g0p(iz+0)
+         s(1) = + g14p(ix+0)*g1p(iy+0)*g0p(iz+0)
+         s(2) = + g14p(ix+0)*g0p(iy+0)*g1p(iz+0)
+         s(3) = + g13p(ix+0)*g2p(iy+0)*g0p(iz+0)
+         s(4) = + g12p(ix+0)*g3p(iy+0)*g0p(iz+0)
+         s(5) = + g12p(ix+0)*g2p(iy+0)*g1p(iz+0)
+         s(6) = + g13p(ix+0)*g0p(iy+0)*g2p(iz+0)
+         s(7) = + g12p(ix+0)*g1p(iy+0)*g2p(iz+0)
+         s(8) = + g12p(ix+0)*g0p(iy+0)*g3p(iz+0)
+         s(9) = + g11p(ix+0)*g4p(iy+0)*g0p(iz+0)
+         s(10) = + g10p(ix+0)*g5p(iy+0)*g0p(iz+0)
+         s(11) = + g10p(ix+0)*g4p(iy+0)*g1p(iz+0)
+         s(12) = + g9p(ix+0)*g6p(iy+0)*g0p(iz+0)
+         s(13) = + g8p(ix+0)*g7p(iy+0)*g0p(iz+0)
+         s(14) = + g8p(ix+0)*g6p(iy+0)*g1p(iz+0)
+         s(15) = + g9p(ix+0)*g4p(iy+0)*g2p(iz+0)
+         s(16) = + g8p(ix+0)*g5p(iy+0)*g2p(iz+0)
+         s(17) = + g8p(ix+0)*g4p(iy+0)*g3p(iz+0)
+         s(18) = + g11p(ix+0)*g0p(iy+0)*g4p(iz+0)
+         s(19) = + g10p(ix+0)*g1p(iy+0)*g4p(iz+0)
+         s(20) = + g10p(ix+0)*g0p(iy+0)*g5p(iz+0)
+         s(21) = + g9p(ix+0)*g2p(iy+0)*g4p(iz+0)
+         s(22) = + g8p(ix+0)*g3p(iy+0)*g4p(iz+0)
+         s(23) = + g8p(ix+0)*g2p(iy+0)*g5p(iz+0)
+         s(24) = + g9p(ix+0)*g0p(iy+0)*g6p(iz+0)
+         s(25) = + g8p(ix+0)*g1p(iy+0)*g6p(iz+0)
+         s(26) = + g8p(ix+0)*g0p(iy+0)*g7p(iz+0)
+         s(27) = + g7p(ix+0)*g8p(iy+0)*g0p(iz+0)
+         s(28) = + g6p(ix+0)*g9p(iy+0)*g0p(iz+0)
+         s(29) = + g6p(ix+0)*g8p(iy+0)*g1p(iz+0)
+         s(30) = + g5p(ix+0)*g10p(iy+0)*g0p(iz+0)
+         s(31) = + g4p(ix+0)*g11p(iy+0)*g0p(iz+0)
+         s(32) = + g4p(ix+0)*g10p(iy+0)*g1p(iz+0)
+         s(33) = + g5p(ix+0)*g8p(iy+0)*g2p(iz+0)
+         s(34) = + g4p(ix+0)*g9p(iy+0)*g2p(iz+0)
+         s(35) = + g4p(ix+0)*g8p(iy+0)*g3p(iz+0)
+         s(36) = + g3p(ix+0)*g12p(iy+0)*g0p(iz+0)
+         s(37) = + g2p(ix+0)*g13p(iy+0)*g0p(iz+0)
+         s(38) = + g2p(ix+0)*g12p(iy+0)*g1p(iz+0)
+         s(39) = + g1p(ix+0)*g14p(iy+0)*g0p(iz+0)
+         s(40) = + g0p(ix+0)*g15p(iy+0)*g0p(iz+0)
+         s(41) = + g0p(ix+0)*g14p(iy+0)*g1p(iz+0)
+         s(42) = + g1p(ix+0)*g12p(iy+0)*g2p(iz+0)
+         s(43) = + g0p(ix+0)*g13p(iy+0)*g2p(iz+0)
+         s(44) = + g0p(ix+0)*g12p(iy+0)*g3p(iz+0)
+         s(45) = + g3p(ix+0)*g8p(iy+0)*g4p(iz+0)
+         s(46) = + g2p(ix+0)*g9p(iy+0)*g4p(iz+0)
+         s(47) = + g2p(ix+0)*g8p(iy+0)*g5p(iz+0)
+         s(48) = + g1p(ix+0)*g10p(iy+0)*g4p(iz+0)
+         s(49) = + g0p(ix+0)*g11p(iy+0)*g4p(iz+0)
+         s(50) = + g0p(ix+0)*g10p(iy+0)*g5p(iz+0)
+         s(51) = + g1p(ix+0)*g8p(iy+0)*g6p(iz+0)
+         s(52) = + g0p(ix+0)*g9p(iy+0)*g6p(iz+0)
+         s(53) = + g0p(ix+0)*g8p(iy+0)*g7p(iz+0)
+         s(54) = + g7p(ix+0)*g0p(iy+0)*g8p(iz+0)
+         s(55) = + g6p(ix+0)*g1p(iy+0)*g8p(iz+0)
+         s(56) = + g6p(ix+0)*g0p(iy+0)*g9p(iz+0)
+         s(57) = + g5p(ix+0)*g2p(iy+0)*g8p(iz+0)
+         s(58) = + g4p(ix+0)*g3p(iy+0)*g8p(iz+0)
+         s(59) = + g4p(ix+0)*g2p(iy+0)*g9p(iz+0)
+         s(60) = + g5p(ix+0)*g0p(iy+0)*g10p(iz+0)
+         s(61) = + g4p(ix+0)*g1p(iy+0)*g10p(iz+0)
+         s(62) = + g4p(ix+0)*g0p(iy+0)*g11p(iz+0)
+         s(63) = + g3p(ix+0)*g4p(iy+0)*g8p(iz+0)
+         s(64) = + g2p(ix+0)*g5p(iy+0)*g8p(iz+0)
+         s(65) = + g2p(ix+0)*g4p(iy+0)*g9p(iz+0)
+         s(66) = + g1p(ix+0)*g6p(iy+0)*g8p(iz+0)
+         s(67) = + g0p(ix+0)*g7p(iy+0)*g8p(iz+0)
+         s(68) = + g0p(ix+0)*g6p(iy+0)*g9p(iz+0)
+         s(69) = + g1p(ix+0)*g4p(iy+0)*g10p(iz+0)
+         s(70) = + g0p(ix+0)*g5p(iy+0)*g10p(iz+0)
+         s(71) = + g0p(ix+0)*g4p(iy+0)*g11p(iz+0)
+         s(72) = + g3p(ix+0)*g0p(iy+0)*g12p(iz+0)
+         s(73) = + g2p(ix+0)*g1p(iy+0)*g12p(iz+0)
+         s(74) = + g2p(ix+0)*g0p(iy+0)*g13p(iz+0)
+         s(75) = + g1p(ix+0)*g2p(iy+0)*g12p(iz+0)
+         s(76) = + g0p(ix+0)*g3p(iy+0)*g12p(iz+0)
+         s(77) = + g0p(ix+0)*g2p(iy+0)*g13p(iz+0)
+         s(78) = + g1p(ix+0)*g0p(iy+0)*g14p(iz+0)
+         s(79) = + g0p(ix+0)*g1p(iy+0)*g14p(iz+0)
+         s(80) = + g0p(ix+0)*g0p(iy+0)*g15p(iz+0)
+         if (gout_empty /= 0) then
+            gout(n*81+0) = + s(0)
+            gout(n*81+1) = + s(1)
+            gout(n*81+2) = + s(2)
+            gout(n*81+3) = + s(3)
+            gout(n*81+4) = + s(4)
+            gout(n*81+5) = + s(5)
+            gout(n*81+6) = + s(6)
+            gout(n*81+7) = + s(7)
+            gout(n*81+8) = + s(8)
+            gout(n*81+9) = + s(9)
+            gout(n*81+10) = + s(10)
+            gout(n*81+11) = + s(11)
+            gout(n*81+12) = + s(12)
+            gout(n*81+13) = + s(13)
+            gout(n*81+14) = + s(14)
+            gout(n*81+15) = + s(15)
+            gout(n*81+16) = + s(16)
+            gout(n*81+17) = + s(17)
+            gout(n*81+18) = + s(18)
+            gout(n*81+19) = + s(19)
+            gout(n*81+20) = + s(20)
+            gout(n*81+21) = + s(21)
+            gout(n*81+22) = + s(22)
+            gout(n*81+23) = + s(23)
+            gout(n*81+24) = + s(24)
+            gout(n*81+25) = + s(25)
+            gout(n*81+26) = + s(26)
+            gout(n*81+27) = + s(27)
+            gout(n*81+28) = + s(28)
+            gout(n*81+29) = + s(29)
+            gout(n*81+30) = + s(30)
+            gout(n*81+31) = + s(31)
+            gout(n*81+32) = + s(32)
+            gout(n*81+33) = + s(33)
+            gout(n*81+34) = + s(34)
+            gout(n*81+35) = + s(35)
+            gout(n*81+36) = + s(36)
+            gout(n*81+37) = + s(37)
+            gout(n*81+38) = + s(38)
+            gout(n*81+39) = + s(39)
+            gout(n*81+40) = + s(40)
+            gout(n*81+41) = + s(41)
+            gout(n*81+42) = + s(42)
+            gout(n*81+43) = + s(43)
+            gout(n*81+44) = + s(44)
+            gout(n*81+45) = + s(45)
+            gout(n*81+46) = + s(46)
+            gout(n*81+47) = + s(47)
+            gout(n*81+48) = + s(48)
+            gout(n*81+49) = + s(49)
+            gout(n*81+50) = + s(50)
+            gout(n*81+51) = + s(51)
+            gout(n*81+52) = + s(52)
+            gout(n*81+53) = + s(53)
+            gout(n*81+54) = + s(54)
+            gout(n*81+55) = + s(55)
+            gout(n*81+56) = + s(56)
+            gout(n*81+57) = + s(57)
+            gout(n*81+58) = + s(58)
+            gout(n*81+59) = + s(59)
+            gout(n*81+60) = + s(60)
+            gout(n*81+61) = + s(61)
+            gout(n*81+62) = + s(62)
+            gout(n*81+63) = + s(63)
+            gout(n*81+64) = + s(64)
+            gout(n*81+65) = + s(65)
+            gout(n*81+66) = + s(66)
+            gout(n*81+67) = + s(67)
+            gout(n*81+68) = + s(68)
+            gout(n*81+69) = + s(69)
+            gout(n*81+70) = + s(70)
+            gout(n*81+71) = + s(71)
+            gout(n*81+72) = + s(72)
+            gout(n*81+73) = + s(73)
+            gout(n*81+74) = + s(74)
+            gout(n*81+75) = + s(75)
+            gout(n*81+76) = + s(76)
+            gout(n*81+77) = + s(77)
+            gout(n*81+78) = + s(78)
+            gout(n*81+79) = + s(79)
+            gout(n*81+80) = + s(80)
+         else
+            gout(n*81+0) = gout(n*81+0) + ( + s(0) )
+            gout(n*81+1) = gout(n*81+1) + ( + s(1) )
+            gout(n*81+2) = gout(n*81+2) + ( + s(2) )
+            gout(n*81+3) = gout(n*81+3) + ( + s(3) )
+            gout(n*81+4) = gout(n*81+4) + ( + s(4) )
+            gout(n*81+5) = gout(n*81+5) + ( + s(5) )
+            gout(n*81+6) = gout(n*81+6) + ( + s(6) )
+            gout(n*81+7) = gout(n*81+7) + ( + s(7) )
+            gout(n*81+8) = gout(n*81+8) + ( + s(8) )
+            gout(n*81+9) = gout(n*81+9) + ( + s(9) )
+            gout(n*81+10) = gout(n*81+10) + ( + s(10) )
+            gout(n*81+11) = gout(n*81+11) + ( + s(11) )
+            gout(n*81+12) = gout(n*81+12) + ( + s(12) )
+            gout(n*81+13) = gout(n*81+13) + ( + s(13) )
+            gout(n*81+14) = gout(n*81+14) + ( + s(14) )
+            gout(n*81+15) = gout(n*81+15) + ( + s(15) )
+            gout(n*81+16) = gout(n*81+16) + ( + s(16) )
+            gout(n*81+17) = gout(n*81+17) + ( + s(17) )
+            gout(n*81+18) = gout(n*81+18) + ( + s(18) )
+            gout(n*81+19) = gout(n*81+19) + ( + s(19) )
+            gout(n*81+20) = gout(n*81+20) + ( + s(20) )
+            gout(n*81+21) = gout(n*81+21) + ( + s(21) )
+            gout(n*81+22) = gout(n*81+22) + ( + s(22) )
+            gout(n*81+23) = gout(n*81+23) + ( + s(23) )
+            gout(n*81+24) = gout(n*81+24) + ( + s(24) )
+            gout(n*81+25) = gout(n*81+25) + ( + s(25) )
+            gout(n*81+26) = gout(n*81+26) + ( + s(26) )
+            gout(n*81+27) = gout(n*81+27) + ( + s(27) )
+            gout(n*81+28) = gout(n*81+28) + ( + s(28) )
+            gout(n*81+29) = gout(n*81+29) + ( + s(29) )
+            gout(n*81+30) = gout(n*81+30) + ( + s(30) )
+            gout(n*81+31) = gout(n*81+31) + ( + s(31) )
+            gout(n*81+32) = gout(n*81+32) + ( + s(32) )
+            gout(n*81+33) = gout(n*81+33) + ( + s(33) )
+            gout(n*81+34) = gout(n*81+34) + ( + s(34) )
+            gout(n*81+35) = gout(n*81+35) + ( + s(35) )
+            gout(n*81+36) = gout(n*81+36) + ( + s(36) )
+            gout(n*81+37) = gout(n*81+37) + ( + s(37) )
+            gout(n*81+38) = gout(n*81+38) + ( + s(38) )
+            gout(n*81+39) = gout(n*81+39) + ( + s(39) )
+            gout(n*81+40) = gout(n*81+40) + ( + s(40) )
+            gout(n*81+41) = gout(n*81+41) + ( + s(41) )
+            gout(n*81+42) = gout(n*81+42) + ( + s(42) )
+            gout(n*81+43) = gout(n*81+43) + ( + s(43) )
+            gout(n*81+44) = gout(n*81+44) + ( + s(44) )
+            gout(n*81+45) = gout(n*81+45) + ( + s(45) )
+            gout(n*81+46) = gout(n*81+46) + ( + s(46) )
+            gout(n*81+47) = gout(n*81+47) + ( + s(47) )
+            gout(n*81+48) = gout(n*81+48) + ( + s(48) )
+            gout(n*81+49) = gout(n*81+49) + ( + s(49) )
+            gout(n*81+50) = gout(n*81+50) + ( + s(50) )
+            gout(n*81+51) = gout(n*81+51) + ( + s(51) )
+            gout(n*81+52) = gout(n*81+52) + ( + s(52) )
+            gout(n*81+53) = gout(n*81+53) + ( + s(53) )
+            gout(n*81+54) = gout(n*81+54) + ( + s(54) )
+            gout(n*81+55) = gout(n*81+55) + ( + s(55) )
+            gout(n*81+56) = gout(n*81+56) + ( + s(56) )
+            gout(n*81+57) = gout(n*81+57) + ( + s(57) )
+            gout(n*81+58) = gout(n*81+58) + ( + s(58) )
+            gout(n*81+59) = gout(n*81+59) + ( + s(59) )
+            gout(n*81+60) = gout(n*81+60) + ( + s(60) )
+            gout(n*81+61) = gout(n*81+61) + ( + s(61) )
+            gout(n*81+62) = gout(n*81+62) + ( + s(62) )
+            gout(n*81+63) = gout(n*81+63) + ( + s(63) )
+            gout(n*81+64) = gout(n*81+64) + ( + s(64) )
+            gout(n*81+65) = gout(n*81+65) + ( + s(65) )
+            gout(n*81+66) = gout(n*81+66) + ( + s(66) )
+            gout(n*81+67) = gout(n*81+67) + ( + s(67) )
+            gout(n*81+68) = gout(n*81+68) + ( + s(68) )
+            gout(n*81+69) = gout(n*81+69) + ( + s(69) )
+            gout(n*81+70) = gout(n*81+70) + ( + s(70) )
+            gout(n*81+71) = gout(n*81+71) + ( + s(71) )
+            gout(n*81+72) = gout(n*81+72) + ( + s(72) )
+            gout(n*81+73) = gout(n*81+73) + ( + s(73) )
+            gout(n*81+74) = gout(n*81+74) + ( + s(74) )
+            gout(n*81+75) = gout(n*81+75) + ( + s(75) )
+            gout(n*81+76) = gout(n*81+76) + ( + s(76) )
+            gout(n*81+77) = gout(n*81+77) + ( + s(77) )
+            gout(n*81+78) = gout(n*81+78) + ( + s(78) )
+            gout(n*81+79) = gout(n*81+79) + ( + s(79) )
+            gout(n*81+80) = gout(n*81+80) + ( + s(80) )
+         end if
+      end do
+   end subroutine CINTgout1e_int1e_irrrp
+
+   function int1e_irrrp_cart(out, dims, shls, atm, natm, bas, nbas, env, ws) &
+         result(has_value)
+      real(dp), intent(inout) :: out(0:)
+      integer,  intent(in)    :: dims(0:), shls(0:), atm(0:), bas(0:)
+      integer,  intent(in)    :: natm, nbas
+      real(dp), intent(in)    :: env(0:)
+      type(cint_ws), intent(inout) :: ws
+      logical :: has_value
+      type(cint_env_vars) :: envs
+      integer, parameter :: ng(0:7) = [0, 4, 0, 0, 4, 1, 1, 81]
+
+      call cint_init_int1e_envvars(envs, ng, shls, atm, natm, bas, nbas, env)
+      envs%f_gout => CINTgout1e_int1e_irrrp
+      has_value = cint_1e_drv(out, dims, envs, ws, C2S_CART_1E, 0)
+   end function int1e_irrrp_cart
+
+   function int1e_irrrp_sph(out, dims, shls, atm, natm, bas, nbas, env, ws) &
+         result(has_value)
+      real(dp), intent(inout) :: out(0:)
+      integer,  intent(in)    :: dims(0:), shls(0:), atm(0:), bas(0:)
+      integer,  intent(in)    :: natm, nbas
+      real(dp), intent(in)    :: env(0:)
+      type(cint_ws), intent(inout) :: ws
+      logical :: has_value
+      type(cint_env_vars) :: envs
+      integer, parameter :: ng(0:7) = [0, 4, 0, 0, 4, 1, 1, 81]
+
+      call cint_init_int1e_envvars(envs, ng, shls, atm, natm, bas, nbas, env)
+      envs%f_gout => CINTgout1e_int1e_irrrp
+      has_value = cint_1e_drv(out, dims, envs, ws, C2S_SPH_1E, 0)
+   end function int1e_irrrp_sph
+
+   function int1e_irrrp_spinor(out, dims, shls, atm, natm, bas, nbas, env, ws) &
+         result(has_value)
+      complex(dp), intent(inout) :: out(0:)
+      integer,  intent(in)    :: dims(0:), shls(0:), natm, nbas
+      integer,  target        :: atm(0:), bas(0:)
+      real(dp), target        :: env(0:)
+      type(cint_ws), intent(inout) :: ws
+      logical :: has_value
+      type(cint_env_vars) :: envs
+      integer, parameter :: ng(0:7) = [0, 4, 0, 0, 4, 1, 1, 81]
+
+      call cint_init_int1e_envvars(envs, ng, shls, atm, natm, bas, nbas, env)
+      envs%f_gout => CINTgout1e_int1e_irrrp
+      has_value = cint_1e_spinor_drv(out, dims, envs, ws, .false., .false., 0)
+   end function int1e_irrrp_spinor
 
    ! <i|RC NABLA RC |j>
    subroutine int1e_irpr_optimizer(opt, atm, natm, bas, nbas, env)
