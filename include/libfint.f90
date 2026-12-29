@@ -75,6 +75,9 @@ module libcint_fortran
     ! `bind(C)` interface so that the caller needs no C marshalling of its own.
     use cint_ecp_drv,     only: ecp_scalar_cart, ecp_scalar_sph
     use cint_ecp_deriv,   only: ecp_deriv1, ecp_deriv2
+    use cint_ecp_mol,     only: ecp_mol_t, ecp_mol_init, ecp_mol_matrix, ecp_mol_gradient, &
+                                ecp_mol_hessian, ecp_mol_deriv_matrices, ecp_mol_atom_parts, &
+                                ecp_mol_row_derivatives
     use cint_ecp_num,     only: AS_ECPBAS_OFFSET, AS_NECPBAS, AS_RINV_ORIG_ATOM
     use cint_gen_int3c2e, only: int3c2e_ip1_cart, int3c2e_ip1_sph, &
                                 int3c2e_ip2_cart, int3c2e_ip2_sph, &
@@ -177,6 +180,9 @@ module libcint_fortran
     public :: libcint_ecp_ipnucip_cart, libcint_ecp_ipnucip_sph
     public :: libcint_ecp_ipiprinv_cart, libcint_ecp_ipiprinv_sph
     public :: libcint_ecp_iprinvip_cart, libcint_ecp_iprinvip_sph
+    public :: libcint_ecp_mol_t, libcint_ecp_mol_init, libcint_ecp_mol_parts, libcint_ecp_mol_matrix
+    public :: libcint_ecp_mol_gradient, libcint_ecp_mol_hessian, libcint_ecp_mol_deriv_matrices
+    public :: libcint_ecp_mol_atom_parts, libcint_ecp_mol_row_derivatives
     public :: libcint_1e_ovlp_sph, libcint_1e_kin_sph, libcint_1e_nuc_sph
     public :: libcint_1e_ipovlp_sph
     public :: libcint_1e_ipkin_cart, libcint_1e_ipnuc_cart, libcint_1e_iprinv_cart
@@ -337,6 +343,12 @@ module libcint_fortran
         private
         type(grad4_pairs_t) :: table
     end type libcint_grad4_pairs_t
+
+    ! The shells and core potentials of a molecule, for libcint_ecp_mol_*.
+    type :: libcint_ecp_mol_t
+        private
+        type(ecp_mol_t) :: table
+    end type libcint_ecp_mol_t
 
     ! Scratch, reused across calls.  One per thread: metalquicha runs OpenMP
     ! over shell pairs, and a shared workspace would have two threads bump-
@@ -1476,6 +1488,117 @@ contains
                                  bas(1:LIBCINT_BAS_SLOTS*nb_all), env(1:nenv)), ip)
         end if
     end function run_ecp_deriv
+
+    ! ---- The core potentials of a whole molecule ----
+    !
+    ! Many times faster than the shell pairs one by one, because functions and
+    ! radial grids are shared between pairs (see cint_ecp_mol).
+    !
+    ! `atm`, `bas` and `env` are those of libcint_ecp_cart, L shells included,
+    ! and `spherical` chooses the functions; matrices are over all of them, in
+    ! the order of the shells.  The object holds copies, so it has to be made
+    ! again when the geometry changes.
+    !
+    ! The routines ADD to their result.  The work comes in parts, 1 to
+    ! libcint_ecp_mol_parts(mol): with `part` a call does that one, and the sum
+    ! over the parts is the whole; without it a call does all.  Parts differ in
+    ! size, so hand them out dynamically.  The object is only read, and threads
+    ! share it, each with a result of its own.
+
+    !> Read the shells and potentials.  `ok` is false, and `mol` not usable, if
+    !> a potential has a power of r outside r^-2 to r^2.
+    subroutine libcint_ecp_mol_init(mol, atm, natm, bas, nbas, env, spherical, ok)
+        type(libcint_ecp_mol_t), intent(out) :: mol
+        integer(ip), intent(in) :: natm, nbas
+        integer(ip), intent(in) :: atm(0:LIBCINT_ATM_SLOTS*natm - 1)
+        integer(ip), intent(in) :: bas(*)
+        real(dp), intent(in) :: env(*)
+        logical, intent(in) :: spherical
+        logical, intent(out) :: ok
+        integer(ip) :: nrows, ecpoff, necpbas, nenv
+        integer :: i
+
+        ecpoff  = int(env(AS_ECPBAS_OFFSET + 1), ip)
+        necpbas = max(int(env(AS_NECPBAS + 1), ip), 0_ip)
+        nrows = nbas
+        if (necpbas > 0) nrows = max(nbas, ecpoff + necpbas)
+        nenv = LIBCINT_PTR_ENV_START
+        do i = 0, nbas - 1
+            nenv = max(nenv, env_extent_quartet([i, i, i, i], atm, natm, bas(1:LIBCINT_BAS_SLOTS*nbas), nbas))
+        end do
+        if (necpbas > 0) nenv = max(nenv, ecp_env_extent([0_ip, 0_ip], atm, natm, &
+                                                         bas(1:LIBCINT_BAS_SLOTS*nrows), nbas, ecpoff, necpbas))
+        do i = 0, natm - 1
+            nenv = max(nenv, atm(LIBCINT_ATM_SLOTS*i + LIBCINT_PTR_COORD - 1) + 3)
+        end do
+        call ecp_mol_init(mol%table, atm, natm, bas(1:LIBCINT_BAS_SLOTS*nrows), nbas, env(1:nenv), spherical, ok)
+    end subroutine libcint_ecp_mol_init
+
+    !> How many parts the work has; 0 without core potentials
+    pure integer function libcint_ecp_mol_parts(mol) result(n)
+        type(libcint_ecp_mol_t), intent(in) :: mol
+        n = mol%table%nparts
+    end function libcint_ecp_mol_parts
+
+    !> v(n, n) = v + <mu| U |nu>, both triangles
+    subroutine libcint_ecp_mol_matrix(mol, v, part)
+        type(libcint_ecp_mol_t), intent(in) :: mol
+        real(dp), intent(inout) :: v(:, :)
+        integer, intent(in), optional :: part
+        call ecp_mol_matrix(mol%table, v, part)
+    end subroutine libcint_ecp_mol_matrix
+
+    !> grad(3, natm): the derivatives of sum_mn D_mn <m| U |n> with respect to
+    !> the nuclei, as centres of functions and of potentials, at fixed D.
+    !> `d` has to be symmetric.
+    subroutine libcint_ecp_mol_gradient(mol, d, grad, part)
+        type(libcint_ecp_mol_t), intent(in) :: mol
+        real(dp), intent(in) :: d(:, :)
+        real(dp), intent(inout) :: grad(:, :)
+        integer, intent(in), optional :: part
+        call ecp_mol_gradient(mol%table, d, grad, part)
+    end subroutine libcint_ecp_mol_gradient
+
+    !> hess(3, natm, 3, natm): the second derivatives of the same sum
+    subroutine libcint_ecp_mol_hessian(mol, d, hess, part)
+        type(libcint_ecp_mol_t), intent(in) :: mol
+        real(dp), intent(in) :: d(:, :)
+        real(dp), intent(inout) :: hess(:, :, :, :)
+        integer, intent(in), optional :: part
+        call ecp_mol_hessian(mol%table, d, hess, part)
+    end subroutine libcint_ecp_mol_hessian
+
+    !> dv(n, n, 3, natm): the derivatives of the matrix with respect to the nuclei
+    subroutine libcint_ecp_mol_deriv_matrices(mol, dv, part)
+        type(libcint_ecp_mol_t), intent(in) :: mol
+        real(dp), intent(inout) :: dv(:, :, :, :)
+        integer, intent(in), optional :: part
+        call ecp_mol_deriv_matrices(mol%table, dv, part)
+    end subroutine libcint_ecp_mol_deriv_matrices
+
+    !> dv(mu, nu, x) = dv + < d mu/dX_mu | U_C | nu >: the potential of one
+    !> nucleus C, and the derivative with respect to the centre of mu only.
+    !> Not symmetric. The derivative by the centre of nu is its transpose, and
+    !> that by C minus the sum of the two. `atom` is C, counted from 1. Rows of
+    !> functions on C are not touched: they move with the potential.
+    !>
+    !> This needs 3 n^2 numbers where libcint_ecp_mol_deriv_matrices needs that
+    !> for each nucleus. `part` runs to libcint_ecp_mol_atom_parts(mol, atom).
+    subroutine libcint_ecp_mol_row_derivatives(mol, atom, dv, part)
+        type(libcint_ecp_mol_t), intent(in) :: mol
+        integer, intent(in) :: atom
+        real(dp), intent(inout) :: dv(:, :, :)
+        integer, intent(in), optional :: part
+        call ecp_mol_row_derivatives(mol%table, atom, dv, part)
+    end subroutine libcint_ecp_mol_row_derivatives
+
+    !> The parts of the work for one nucleus, counted from 1; 0 if it has no
+    !> potential
+    pure integer function libcint_ecp_mol_atom_parts(mol, atom) result(n)
+        type(libcint_ecp_mol_t), intent(in) :: mol
+        integer, intent(in) :: atom
+        n = ecp_mol_atom_parts(mol%table, atom)
+    end function libcint_ecp_mol_atom_parts
 
     function libcint_ecp_ipnuc_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
         real(dp), intent(out) :: buf(*)
