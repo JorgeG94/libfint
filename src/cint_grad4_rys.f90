@@ -293,7 +293,7 @@ contains
    ! functions with the factor p of axis x: what a derivative along x still
    ! has to be multiplied with.  With the weights of the functions in each
    ! lane, or none.
-   pure subroutine without_one_axis(gam, s, nr, d, g, f, wi, wj, wk, wl)
+   subroutine without_one_axis(gam, s, nr, d, g, f, wi, wj, wk, wl)
       type(shell_t), intent(in) :: s(0:3)
       integer,  intent(in)  :: nr, d(0:4)
       real(dp), intent(in)  :: gam(s(0)%nf, s(1)%nf, s(2)%nf, s(3)%nf)
@@ -330,7 +330,7 @@ contains
    end subroutine without_one_axis
 
    ! The functions of the first shell, for one function of each other shell.
-   pure subroutine row(nr, nf, p, lmax, gam, vx, vy, vz, fx, fy, fz)
+   subroutine row(nr, nf, p, lmax, gam, vx, vy, vz, fx, fy, fz)
       integer,  intent(in) :: nr, nf, lmax, p(3, nf)
       real(dp), intent(in) :: gam(nf)
       real(dp), intent(in), dimension(VL, nr, 0:lmax) :: vx, vy, vz
@@ -353,7 +353,7 @@ contains
    end subroutine row
 
    ! The same with a density for each lane
-   pure subroutine weighted_row(nr, nf, p, lmax, gam, vx, vy, vz, fx, fy, fz)
+   subroutine weighted_row(nr, nf, p, lmax, gam, vx, vy, vz, fx, fy, fz)
       integer,  intent(in) :: nr, nf, lmax, p(3, nf)
       real(dp), intent(in) :: gam(VL, nf)
       real(dp), intent(in), dimension(VL, nr, 0:lmax) :: vx, vy, vz
@@ -378,7 +378,7 @@ contains
    ! Adds f times the derivatives of its axis' factor with respect to the
    ! places of the first three shells: d/dR of (x - R)^n exp(-a (x - R)^2).
    ! The fourth is minus their sum.
-   pure subroutine differentiate(g, s, nr, d, two_a, f, grad)
+   subroutine differentiate(g, s, nr, d, two_a, f, grad)
       real(dp), intent(in) :: g(VL, 0:*)
       type(shell_t), intent(in) :: s(0:3)
       integer,  intent(in) :: nr, d(0:4)
