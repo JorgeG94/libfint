@@ -136,6 +136,10 @@ contains
       allocate (g(VL, 0:3*envs%g_size - 1), f(VL, envs%nrys_roots*product(s%l + 1), 3), one(0:3*envs%g_size - 1))
       if (general) allocate (gkl(nij*nkl), gij(s(0)%nf*s(1)%nf*nkl))
       part = 0.0_dp
+      ! A lane never used must hold numbers: its weight of zero multiplies them
+      wj = 0.0_dp
+      wk = 0.0_dp
+      wl = 0.0_dp
       nl = 0
 
       do l = 0, s(3)%nprim - 1
@@ -312,10 +316,13 @@ contains
                      w(:, i) = gam(i, j, k, l)*wi(:, i)*wj(:, j)*wk(:, k)*wl(:, l)
                   end do
                   call weighted_row(nr, s(0)%nf, s(0)%p, s(0)%l, w, &
-                                    g(1, n(1)), g(1, n(2)), g(1, n(3)), f(1, m(1), 1), f(1, m(2), 2), f(1, m(3), 3))
+                                    g(:, n(1):n(1) + c(1) - 1), g(:, n(2):n(2) + c(1) - 1), g(:, n(3):n(3) + c(1) - 1), &
+                                    f(:, m(1):m(1) + c(1) - 1, 1), f(:, m(2):m(2) + c(1) - 1, 2), &
+                                    f(:, m(3):m(3) + c(1) - 1, 3))
                else
-                  call row(nr, s(0)%nf, s(0)%p, s(0)%l, gam(1, j, k, l), &
-                           g(1, n(1)), g(1, n(2)), g(1, n(3)), f(1, m(1), 1), f(1, m(2), 2), f(1, m(3), 3))
+                  call row(nr, s(0)%nf, s(0)%p, s(0)%l, gam(:, j, k, l), &
+                           g(:, n(1):n(1) + c(1) - 1), g(:, n(2):n(2) + c(1) - 1), g(:, n(3):n(3) + c(1) - 1), &
+                           f(:, m(1):m(1) + c(1) - 1, 1), f(:, m(2):m(2) + c(1) - 1, 2), f(:, m(3):m(3) + c(1) - 1, 3))
                end if
             end do
          end do
