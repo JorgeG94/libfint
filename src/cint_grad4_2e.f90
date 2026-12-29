@@ -1,19 +1,21 @@
 !
 ! The gradient of a shell quartet contracted with its block of the
-! two-particle density, on all four centres in one pass: s, p, L and d
-! shells, spherical or Cartesian, and erf(omega r)/r.  See doc/GRAD4.md.
+! two-particle density, on all four centres in one pass, for spherical or
+! Cartesian shells and erf(omega r)/r.  The kernels are for s, p, L and d;
+! a quartet with a higher shell goes to cint_grad4_rys.  See doc/GRAD4.md.
 !
 module cint_grad4_2e
    use, intrinsic :: iso_fortran_env, only: int64
    use cint_const, only: dp
    use cint_bas, only: ANG_OF, BAS_SLOTS, cint_bas_is_sp
-   use cint_envs, only: PTR_RANGE_OMEGA
+   use cint_envs, only: PTR_RANGE_OMEGA, PTR_EXPCUTOFF, EXPCUTOFF, MIN_EXPCUTOFF
    use cint_rotaxis_lanes, only: VL
    use cint_pair_lanes, only: shell_t, load_shells, prim_pairs, sort_pairs, pair_weights, &
                               NF_KIND, KIND_L, KIND_D
    use cint_hgp_steps, only: d_from_sph
    use cint_grad4_pairs, only: to_mono, to_hermite, PAIR_L, PAIR_NCOL, PAIR_NMAIN
    use cint_grad4_kernels, only: grad4_kernel
+   use cint_grad4_rys, only: grad4_rys
    implicit none
    private
 
@@ -50,13 +52,13 @@ module cint_grad4_2e
 
 contains
 
-   ! Every shell s, p, L or d, and not the short-range operator.
-   pure logical function grad4_supported(shls, bas, env) result(yes)
-      integer,  intent(in) :: shls(0:), bas(0:)
+   ! Not the short-range operator.
+   pure logical function grad4_supported(env) result(yes)
       real(dp), intent(in) :: env(0:)
-      yes = env(PTR_RANGE_OMEGA) >= 0.0_dp .and. shells_supported(shls, bas)
+      yes = env(PTR_RANGE_OMEGA) >= 0.0_dp
    end function grad4_supported
 
+   ! Whether the kernels reach these shells
    pure logical function shells_supported(shls, bas) result(yes)
       integer, intent(in) :: shls(:), bas(0:)
       integer :: x
@@ -69,26 +71,53 @@ contains
 
    ! grad(:,x) = sum over the quartet of gam(i,j,k,l) d(ij|kl)/dR_x, R_x the
    ! centre of shell shls(x).  gam is the size of the quartet's block of
-   ! integrals.
-   function int2e_grad4_cart(grad, gam, shls, atm, natm, bas, nbas, env) result(has_value)
+   ! integrals.  `cutoff` as in int2e_grad4_pairs, for a quartet of higher shells.
+   function int2e_grad4_cart(grad, gam, shls, atm, natm, bas, nbas, env, cutoff) result(has_value)
       real(dp), intent(out) :: grad(3, 0:3)
       real(dp), intent(in)  :: gam(0:)
       integer,  intent(in)  :: shls(0:), natm, nbas
       integer,  intent(in)  :: atm(0:), bas(0:)
       real(dp), intent(in)  :: env(0:)
+      real(dp), intent(in), optional :: cutoff
       logical :: has_value
-      has_value = grad4_drv(grad, gam, shls, atm, bas, env, .false.)
+      if (shells_supported(shls, bas)) then
+         has_value = grad4_drv(grad, gam, shls, atm, bas, env, .false.)
+      else
+         call beyond_kernels(grad, gam, shls, atm, natm, bas, nbas, env, .false., cutoff, has_value)
+      end if
    end function int2e_grad4_cart
 
-   function int2e_grad4_sph(grad, gam, shls, atm, natm, bas, nbas, env) result(has_value)
+   function int2e_grad4_sph(grad, gam, shls, atm, natm, bas, nbas, env, cutoff) result(has_value)
       real(dp), intent(out) :: grad(3, 0:3)
       real(dp), intent(in)  :: gam(0:)
       integer,  intent(in)  :: shls(0:), natm, nbas
       integer,  intent(in)  :: atm(0:), bas(0:)
       real(dp), intent(in)  :: env(0:)
+      real(dp), intent(in), optional :: cutoff
       logical :: has_value
-      has_value = grad4_drv(grad, gam, shls, atm, bas, env, .true.)
+      if (shells_supported(shls, bas)) then
+         has_value = grad4_drv(grad, gam, shls, atm, bas, env, .true.)
+      else
+         call beyond_kernels(grad, gam, shls, atm, natm, bas, nbas, env, .true., cutoff, has_value)
+      end if
    end function int2e_grad4_sph
+
+   subroutine beyond_kernels(grad, gam, shls, atm, natm, bas, nbas, env, sph, cutoff, has_value)
+      real(dp), intent(out) :: grad(3, 0:3)
+      real(dp), intent(in)  :: gam(0:)
+      integer,  intent(in)  :: shls(0:), natm, nbas
+      integer,  intent(in)  :: atm(0:), bas(0:)
+      real(dp), intent(in)  :: env(0:)
+      logical,  intent(in)  :: sph
+      real(dp), intent(in), optional :: cutoff
+      logical,  intent(out) :: has_value
+      real(dp) :: cut
+      if (env(PTR_RANGE_OMEGA) < 0.0_dp) error stop "libfint: no gradient of the short-range operator here"
+      cut = EXPCUTOFF
+      if (env(PTR_EXPCUTOFF) /= 0.0_dp) cut = max(MIN_EXPCUTOFF, env(PTR_EXPCUTOFF)) + 1.0_dp
+      if (present(cutoff)) cut = min(cut, cutoff)
+      call grad4_rys(grad, gam, shls, atm, natm, bas, nbas, env, sph, cut, has_value)
+   end subroutine beyond_kernels
 
    function grad4_drv(grad, gam, shls, atm, bas, env, sph) result(has_value)
       real(dp), intent(out) :: grad(3, 0:3)

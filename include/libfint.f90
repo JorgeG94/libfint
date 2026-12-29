@@ -2056,7 +2056,8 @@ contains
             n = n*cint_cgto_cart(fshls(i), bas)
         end do
         nenv = env_extent_quartet(fshls, atm, natm, bas, nbas)
-        ret = merge(1_ip, 0_ip, int2e_grad4_cart(grad, gam(1:n), fshls, atm, natm, bas, nbas, env(1:nenv)))
+        ret = merge(1_ip, 0_ip, int2e_grad4_cart(grad, gam(1:n), fshls, atm, natm, bas, nbas, env(1:nenv), &
+                                                 cutoff))
     end function libcint_2e_grad4_cart
 
     function libcint_2e_grad4_sph(grad, gam, shls, atm, natm, bas, nbas, env, pairs, cutoff) result(ret)
@@ -2084,7 +2085,8 @@ contains
             n = n*cint_cgto_spheric(fshls(i), bas)
         end do
         nenv = env_extent_quartet(fshls, atm, natm, bas, nbas)
-        ret = merge(1_ip, 0_ip, int2e_grad4_sph(grad, gam(1:n), fshls, atm, natm, bas, nbas, env(1:nenv)))
+        ret = merge(1_ip, 0_ip, int2e_grad4_sph(grad, gam(1:n), fshls, atm, natm, bas, nbas, env(1:nenv), &
+                                                 cutoff))
     end function libcint_2e_grad4_sph
 
     !> The shell-pair table for libcint_2e_grad4_*, under the same rules as
@@ -2112,16 +2114,15 @@ contains
         call grad4_pairs_free(pairs%table)
     end subroutine libcint_grad4_pairs_free
 
-    !> s, p, L and d shells, with omega >= 0.
+    !> Any shells, with omega >= 0. Those above d take longer: they have no
+    !> kernels and no place in the table of shell pairs.
     function libcint_grad4_supported(shls, bas, nbas, env) result(yes)
         integer(ip), intent(in) :: shls(4)
         integer(ip), intent(in) :: nbas
         integer(ip), intent(in) :: bas(0:LIBCINT_BAS_SLOTS*nbas - 1)
         real(dp), intent(in) :: env(*)
         logical :: yes
-        integer :: fshls(0:3)
-        fshls = int(shls)
-        yes = grad4_supported(fshls, bas, env(1:LIBCINT_PTR_ENV_START))
+        yes = grad4_supported(env(1:LIBCINT_PTR_ENV_START))
     end function libcint_grad4_supported
 
     function libcint_2e_sph(buf, shls, atm, natm, bas, nbas, env, opt) result(ret)

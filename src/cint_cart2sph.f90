@@ -21,7 +21,7 @@ module cint_cart2sph
    private
 
    public :: cint_c2s_bra_sph, cint_c2s_ket_sph, cint_c2s_ket_sph_copy
-   public :: cint_s2c_bra_sph
+   public :: cint_s2c_bra_sph, cint_s2c_ket_sph
    public :: RESULT_IN_GCART, RESULT_IN_GSPH
 
    ! The C returns a pointer, and for s and p in the default px,py,pz order it
@@ -71,6 +71,28 @@ contains
          end do
       end do
    end subroutine cint_s2c_bra_sph
+
+   ! The same for an index in the middle: nbra numbers run before it and nket
+   ! after it.
+   pure subroutine cint_s2c_ket_sph(gsph, nbra, nket, gcart, l)
+      integer,  intent(in)  :: nbra, nket, l
+      real(dp), intent(in)  :: gsph(nbra, 0:2*l, nket)
+      real(dp), intent(out) :: gcart(nbra, 0:(l + 1)*(l + 2)/2 - 1, nket)
+
+      integer  :: i, f, m, nf
+      real(dp) :: c
+
+      nf = cint_len_cart(l)
+      gcart = 0.0_dp
+      do i = 1, nket
+         do m = 0, 2*l
+            do f = 0, nf - 1
+               c = g_trans_cart2sph(C2S_OFFSET(l) + m*nf + f)
+               if (c /= 0.0_dp) gcart(:, f, i) = gcart(:, f, i) + c*gsph(:, m, i)
+            end do
+         end do
+      end do
+   end subroutine cint_s2c_ket_sph
 
    ! Transform a bra-side block: nket columns, each of nf Cartesian
    ! components, into 2l+1 spherical ones.

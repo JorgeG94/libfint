@@ -6,8 +6,10 @@ and return
 
     grad(:, x) = sum_{ijkl} Gamma_ijkl d(ij|kl)/dR_x        x = i, j, k, l
 
-for all four centres at once. s, p, L and d shells, any contraction, spherical
-or Cartesian, and the attenuated operator `erf(omega r)/r`.
+for all four centres at once. Any contraction, spherical or Cartesian, and the
+attenuated operator `erf(omega r)/r`. Sections 1 to 4 are about s, p, L and d
+shells, which have kernels; a quartet with a higher shell takes the route of
+section 5.
 
 ## 1. Why not tune int2e_ip1
 
@@ -91,3 +93,32 @@ is worth about a fifth.
 
 `scripts/grad4/generate.py` writes `src/grad4` and `cint_grad4_kernels.f90`;
 `emit.py` has the derivation next to the code that emits it.
+
+## 5. Shells above d
+
+`cint_grad4_rys` uses Rys quadrature. An integral is a sum over the roots of
+`X Y Z`, and a derivative along x changes only the factor X. So the density is
+summed with the other two factors first,
+
+    F_x(root, p) = sum over the functions with x powers p of Gamma Y Z
+
+and the same for y and z, in one pass over the functions. Only then come the
+derivatives, on arrays of the size of X and not of the quartet:
+
+    dE/dA_x = sum_{root, p} F_x (2a X(i+1) - i X(i-1))
+
+The derivative by B needs no function raised on B, `x - B = (x - A) + (A - B)`,
+and the one by D is minus the sum of the others. `int2e_ip1` on permuted
+quartets makes X, Y and Z three times and nine products per function and root;
+this makes them once and needs three.
+
+Primitive quartets go four at a time, by the recursions of `cint_rys_lanes`. One
+that is left alone has its roots in the lanes. In a general contraction each
+primitive quartet has a density of its own and goes alone.
+
+`grad4_check` holds it to 1e-12 like the kernels, and to 5e-12 from eight roots
+up: there the four gradients of `int2e_ip1` add up to zero only to 2e-12.
+
+In GAMESS, against `int2e_ip1`, two-electron part of the gradient, one core:
+H2CO cc-pVQZ 10.2 to 6.4 s, two waters cc-pVTZ 0.83 to 0.61 s, LuCl2OH SBKJC
+0.69 to 0.31 s.

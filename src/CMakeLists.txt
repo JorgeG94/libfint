@@ -188,9 +188,9 @@ endif()
 
 # The density-contracted gradient on all four centres.
 include(${CMAKE_CURRENT_SOURCE_DIR}/grad4/kernels.cmake)
-list(APPEND cintFortranSrc cint_grad4_2e.f90 cint_grad4_kernels.f90 ${cintGrad4Src})
+list(APPEND cintFortranSrc cint_grad4_2e.f90 cint_grad4_rys.f90 cint_grad4_kernels.f90 ${cintGrad4Src})
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
-  set_source_files_properties(cint_grad4_2e.f90 ${cintGrad4Src} PROPERTIES
+  set_source_files_properties(cint_grad4_2e.f90 cint_grad4_rys.f90 ${cintGrad4Src} PROPERTIES
                               COMPILE_OPTIONS "-fstack-arrays;-ftree-vectorize;-fopenmp-simd")
 endif()
 
