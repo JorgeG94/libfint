@@ -105,6 +105,7 @@ geometry with `libcint_ecp_mol_init` and call
 | `libcint_ecp_mol_gradient` | the gradient of its sum with a density |
 | `libcint_ecp_mol_hessian` | the second derivatives of that sum |
 | `libcint_ecp_mol_deriv_matrices` | the derivatives of the matrix, for response equations |
+| `libcint_ecp_mol_row_derivatives` | the same for one potential and the row function only, in less memory |
 
 Shell pairs share their functions and radial grids there, which is 30 to 165
 times faster for the matrix of molecules of 36 to 254 functions. The local term

@@ -76,7 +76,8 @@ module libcint_fortran
     use cint_ecp_drv,     only: ecp_scalar_cart, ecp_scalar_sph
     use cint_ecp_deriv,   only: ecp_deriv1, ecp_deriv2
     use cint_ecp_mol,     only: ecp_mol_t, ecp_mol_init, ecp_mol_matrix, ecp_mol_gradient, &
-                                ecp_mol_hessian, ecp_mol_deriv_matrices
+                                ecp_mol_hessian, ecp_mol_deriv_matrices, ecp_mol_atom_parts, &
+                                ecp_mol_row_derivatives
     use cint_ecp_num,     only: AS_ECPBAS_OFFSET, AS_NECPBAS, AS_RINV_ORIG_ATOM
     use cint_gen_int3c2e, only: int3c2e_ip1_cart, int3c2e_ip1_sph, &
                                 int3c2e_ip2_cart, int3c2e_ip2_sph, &
@@ -181,6 +182,7 @@ module libcint_fortran
     public :: libcint_ecp_iprinvip_cart, libcint_ecp_iprinvip_sph
     public :: libcint_ecp_mol_t, libcint_ecp_mol_init, libcint_ecp_mol_parts, libcint_ecp_mol_matrix
     public :: libcint_ecp_mol_gradient, libcint_ecp_mol_hessian, libcint_ecp_mol_deriv_matrices
+    public :: libcint_ecp_mol_atom_parts, libcint_ecp_mol_row_derivatives
     public :: libcint_1e_ovlp_sph, libcint_1e_kin_sph, libcint_1e_nuc_sph
     public :: libcint_1e_ipovlp_sph
     public :: libcint_1e_ipkin_cart, libcint_1e_ipnuc_cart, libcint_1e_iprinv_cart
@@ -1573,6 +1575,30 @@ contains
         integer, intent(in), optional :: part
         call ecp_mol_deriv_matrices(mol%table, dv, part)
     end subroutine libcint_ecp_mol_deriv_matrices
+
+    !> dv(mu, nu, x) = dv + < d mu/dX_mu | U_C | nu >: the potential of one
+    !> nucleus C, and the derivative with respect to the centre of mu only.
+    !> Not symmetric. The derivative by the centre of nu is its transpose, and
+    !> that by C minus the sum of the two. `atom` is C, counted from 1. Rows of
+    !> functions on C are not touched: they move with the potential.
+    !>
+    !> This needs 3 n^2 numbers where libcint_ecp_mol_deriv_matrices needs that
+    !> for each nucleus. `part` runs to libcint_ecp_mol_atom_parts(mol, atom).
+    subroutine libcint_ecp_mol_row_derivatives(mol, atom, dv, part)
+        type(libcint_ecp_mol_t), intent(in) :: mol
+        integer, intent(in) :: atom
+        real(dp), intent(inout) :: dv(:, :, :)
+        integer, intent(in), optional :: part
+        call ecp_mol_row_derivatives(mol%table, atom, dv, part)
+    end subroutine libcint_ecp_mol_row_derivatives
+
+    !> The parts of the work for one nucleus, counted from 1; 0 if it has no
+    !> potential
+    pure integer function libcint_ecp_mol_atom_parts(mol, atom) result(n)
+        type(libcint_ecp_mol_t), intent(in) :: mol
+        integer, intent(in) :: atom
+        n = ecp_mol_atom_parts(mol%table, atom)
+    end function libcint_ecp_mol_atom_parts
 
     function libcint_ecp_ipnuc_cart(buf, shls, atm, natm, bas, nbas, env) result(ret)
         real(dp), intent(out) :: buf(*)

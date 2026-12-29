@@ -23,7 +23,8 @@ program ecp_mol_check
    use cint_ecp_deriv, only: ecp_deriv1, ecp_deriv2
    use libcint_fortran, only: libcint_ecp_mol_t, libcint_ecp_mol_init, libcint_ecp_mol_parts, &
                               libcint_ecp_mol_matrix, libcint_ecp_mol_gradient, libcint_ecp_mol_hessian, &
-                              libcint_ecp_mol_deriv_matrices
+                              libcint_ecp_mol_deriv_matrices, libcint_ecp_mol_atom_parts, &
+                              libcint_ecp_mol_row_derivatives
    implicit none
 
    integer, parameter :: NATM = 4, MAXROW = 60, MAXENV = 400
@@ -172,7 +173,7 @@ contains
       type(libcint_ecp_mol_t) :: mol
       integer :: loc(0:nbas), n, i, j, c, x, y, k, a, b, ni, nj, nij, ret, part, i1, j1
       real(dp), allocatable :: v(:, :), v0(:, :), d(:, :), g(:, :), h(:, :, :, :), h0(:, :, :, :), dv(:, :, :, :)
-      real(dp), allocatable :: dv0(:, :, :, :), g0(:, :), buf(:), vp(:, :), gp(:, :), hp(:, :, :, :), dvp(:, :, :, :)
+      real(dp), allocatable :: dv0(:, :, :, :), g0(:, :), buf(:), vp(:, :), gp(:, :), hp(:, :, :, :), dvp(:, :, :, :), rows(:, :, :)
       real(dp) :: s
       real(dp), parameter :: STEP = 2.0e-3_dp, W(2) = [2.0_dp/3.0_dp, -1.0_dp/12.0_dp]
       logical :: ok
@@ -287,6 +288,35 @@ contains
       call report(name//' parts, gradient', maxval(abs(g - gp)), maxval(abs(g)))
       call report(name//' parts, second derivatives', maxval(abs(h - hp)), maxval(abs(h)))
       call report(name//' parts, derivative matrices', maxval(abs(dv - dvp)), maxval(abs(dv)))
+
+      ! One potential at a time, only the row function differentiated: put
+      ! together, the same derivative matrices
+      allocate (rows(n, n, 3))
+      dvp = 0.0_dp
+      do c = 1, NATM
+         rows = 0.0_dp
+         !$omp parallel do schedule(dynamic) reduction(+:rows) num_threads(4)
+         do part = 1, libcint_ecp_mol_atom_parts(mol, c)
+            call libcint_ecp_mol_row_derivatives(mol, c, rows, part)
+         end do
+         !$omp end parallel do
+         do i = 0, nbas - 1
+            a = bas(i*BAS_SLOTS + ATOM_OF) + 1
+            do x = 1, 3
+               do j1 = 1, n
+                  do i1 = loc(i) + 1, loc(i + 1)
+                     if (a == c .and. rows(i1, j1, x) /= 0.0_dp) bad = bad + 1
+                     call add_deriv(dvp, i1, j1, x, a, rows(i1, j1, x))
+                     call add_deriv(dvp, i1, j1, x, c, -rows(i1, j1, x))
+                  end do
+               end do
+            end do
+         end do
+         vp = rows(:, :, 1)
+         call libcint_ecp_mol_row_derivatives(mol, c, rows)
+         if (c <= 2) call report(name//' rows, parts', maxval(abs(rows(:, :, 1) - 2.0_dp*vp)), maxval(abs(vp)))
+      end do
+      call report(name//' rows', maxval(abs(dv0 - dvp)), maxval(abs(dv0)))
    end subroutine compare
 
    ! The gradient with one nucleus displaced

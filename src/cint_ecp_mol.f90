@@ -68,6 +68,7 @@ module cint_ecp_mol
 
    public :: ecp_mol_t
    public :: ecp_mol_init, ecp_mol_matrix, ecp_mol_gradient, ecp_mol_hessian, ecp_mol_deriv_matrices
+   public :: ecp_mol_atom_parts, ecp_mol_row_derivatives
 
    real(dp), parameter :: PI = 3.1415926535897932384626433832795029_dp
 
@@ -83,7 +84,7 @@ module cint_ecp_mol
    !> The table of F and G: Taylor steps of up to half of 1/TAB_INV, to TAB_MAX
    integer, parameter :: TAB_INV = 8, TAB_MAX = 100, TAB_TERMS = 8
 
-   integer, parameter :: DO_MATRIX = 1, DO_GRADIENT = 2, DO_HESSIAN = 3, DO_DERIV = 4
+   integer, parameter :: DO_MATRIX = 1, DO_GRADIENT = 2, DO_HESSIAN = 3, DO_DERIV = 4, DO_ROWS = 5
 
    !> Shells that share a nucleus and their exponents
    type :: family_t
@@ -758,6 +759,63 @@ contains
       call run(m, DO_DERIV, d, v, g, h, dv, part)
    end subroutine ecp_mol_deriv_matrices
 
+   !> The parts of the work for the potential of one nucleus, numbered from 1:
+   !> 0 when it has none
+   pure integer function ecp_mol_atom_parts(m, atom) result(n)
+      type(ecp_mol_t), intent(in) :: m
+      integer, intent(in) :: atom
+      integer :: c
+      n = 0
+      do c = 1, m%ncen
+         if (m%cen(c)%atom /= atom) cycle
+         n = m%cen(c)%npanel
+         if (m%cen(c)%nloc > 0) n = n + m%nfam
+      end do
+   end function ecp_mol_atom_parts
+
+   !> Add < d mu/dX_mu | U_C | nu > to dv(mu, nu, x), with C the nucleus `atom`,
+   !> counted from 1, and X_mu the centre of mu.  Rows of functions on C stay
+   !> as they are.
+   subroutine ecp_mol_row_derivatives(m, atom, dv, part)
+      type(ecp_mol_t), intent(in) :: m
+      integer, intent(in) :: atom
+      real(dp), intent(inout) :: dv(:, :, :)
+      integer, intent(in), optional :: part
+      integer :: c
+      do c = 1, m%ncen
+         if (m%cen(c)%atom == atom) call run_rows(m, c, size(dv, 1), size(dv, 2), dv, part)
+      end do
+   end subroutine ecp_mol_row_derivatives
+
+   subroutine run_rows(m, c, n1, n2, dv, part)
+      type(ecp_mol_t), intent(in) :: m
+      integer, intent(in) :: c, n1, n2
+      real(dp), intent(inout) :: dv(n1, n2, 3, 1)
+      integer, intent(in), optional :: part
+      real(dp) :: v(1, 1), g(3, 1), h(3, 1, 3, 1), d(1, 1)
+      integer :: i, i0, i1, j, nloc
+
+      nloc = 0
+      if (m%cen(c)%nloc > 0) nloc = m%nfam
+      i0 = 1
+      i1 = nloc + m%cen(c)%npanel
+      if (present(part)) then
+         i0 = max(part, 1)
+         i1 = min(part, i1)
+      end if
+      do i = i0, i1
+         if (i > nloc) then
+            call projected_panel(m, m%cen(c), i - nloc, DO_ROWS, d, v, g, h, dv)
+         else
+            ! The long rows of pairs first
+            do j = 1, m%nfam + 1 - i
+               call local_pair(m, m%fam(m%nfam + 1 - i), m%fam(j), j == m%nfam + 1 - i, c, c, DO_ROWS, &
+                               d, v, g, h, dv)
+            end do
+         end if
+      end do
+   end subroutine run_rows
+
    subroutine run(m, what, d, v, g, h, dv, part)
       type(ecp_mol_t), intent(in) :: m
       integer, intent(in) :: what
@@ -775,7 +833,8 @@ contains
       do i = i0, i1
          if (m%part(1, i) > 0) then
             do j = 1, m%part(1, i)
-               call local_pair(m, m%fam(m%part(1, i)), m%fam(j), m%part(1, i) == j, what, d, v, g, h, dv)
+               call local_pair(m, m%fam(m%part(1, i)), m%fam(j), m%part(1, i) == j, 1, m%ncen, what, &
+                               d, v, g, h, dv)
             end do
          else
             call projected_panel(m, m%cen(-m%part(1, i)), m%part(2, i), what, d, v, g, h, dv)
@@ -785,12 +844,12 @@ contains
 
    ! ---- The local term -------------------------------------------------
 
-   !> The local potentials of all nuclei over one pair of families
-   subroutine local_pair(m, fa, fb, same, what, dens, v, grad, hess, dv)
+   !> The local potentials of nuclei c0 to c1 over one pair of families
+   subroutine local_pair(m, fa, fb, same, c0, c1, what, dens, v, grad, hess, dv)
       type(ecp_mol_t), intent(in) :: m
       type(family_t), intent(in) :: fa, fb
       logical, intent(in) :: same
-      integer, intent(in) :: what
+      integer, intent(in) :: c0, c1, what
       real(dp), intent(in) :: dens(:, :)
       real(dp), intent(inout) :: v(:, :), grad(:, :), hess(:, :, :, :), dv(:, :, :, :)
 
@@ -813,7 +872,7 @@ contains
       lb = fb%lmax
       lab = la + lb
       nd = 0
-      if (what == DO_GRADIENT .or. what == DO_DERIV) nd = 1
+      if (what == DO_GRADIENT .or. what == DO_DERIV .or. what == DO_ROWS) nd = 1
       if (what == DO_HESSIAN) nd = 2
       ltop = lab + nd
       nh = (lab + 1)*(lab + 2)*(lab + 3)/6
@@ -838,7 +897,7 @@ contains
          allocate (vb(fa%nao, fb%nao))
          vb = 0.0_dp
       else
-         allocate (vp(fa%nao, fb%nao, 3, m%ncen), va(fa%nao, fb%nao, 3), vr(fa%nao, fb%nao, 3))
+         allocate (vp(fa%nao, fb%nao, 3, c0:c1), va(fa%nao, fb%nao, 3), vr(fa%nao, fb%nao, 3))
          vp = 0.0_dp
          va = 0.0_dp
          vr = 0.0_dp
@@ -860,11 +919,8 @@ contains
             keep = .false.
 
             ! The densities over Hermite functions first, where there is one
-            do ic = 0, m%ncen
-               if (ic == 0) then
-                  nlane = 0
-                  cycle
-               end if
+            nlane = 0
+            do ic = c0, c1
                if (m%cen(ic)%nloc > 0) then
                   r2 = sum((pc - m%cen(ic)%r)**2)
                   call radial_derivatives(m, m%cen(ic), p, r2, xk, ltop, gm, x)
@@ -883,7 +939,7 @@ contains
                      gl(nlane, 0:ltop) = gm(0:ltop)
                   end if
                end if
-               if (nlane == 0 .or. (nlane < NL .and. ic < m%ncen)) cycle
+               if (nlane == 0 .or. (nlane < NL .and. ic < c1)) cycle
                ! Empty lanes hold zeros
                do k = nlane + 1, NL
                   xl(k, :) = 0.0_dp
@@ -1012,13 +1068,23 @@ contains
       case default
          va = va + vr
          vr = -va
-         do ic = 1, m%ncen
+         do ic = c0, c1
             if (m%cen(ic)%nloc == 0) cycle
+            vr = vr + vp(:, :, :, ic)
+            if (what == DO_ROWS) cycle
             do x = 1, 3
                call add_block(m, fa, fb, same, -vp(:, :, x, ic), dv(:, :, x, m%cen(ic)%atom))
             end do
-            vr = vr + vp(:, :, :, ic)
          end do
+         if (what == DO_ROWS) then
+            ! The rows of functions on the nucleus of the potential stay zero
+            do x = 1, 3
+               if (fa%atom /= m%cen(c0)%atom) call add_rows(m, fa, fb, va(:, :, x), dv(:, :, x, 1))
+               if (.not. same .and. fb%atom /= m%cen(c0)%atom) &
+                  call add_rows(m, fb, fa, transpose(vr(:, :, x)), dv(:, :, x, 1))
+            end do
+            return
+         end if
          do x = 1, 3
             call add_block(m, fa, fb, same, va(:, :, x), dv(:, :, x, fa%atom))
             call add_block(m, fa, fb, same, vr(:, :, x), dv(:, :, x, fb%atom))
@@ -1522,6 +1588,15 @@ contains
       end do
    end subroutine add_block
 
+   !> The block of a pair of families, without the transpose
+   subroutine add_rows(m, fa, fb, b, v)
+      type(ecp_mol_t), intent(in) :: m
+      type(family_t), intent(in) :: fa, fb
+      real(dp), intent(in) :: b(fa%nao, fb%nao)
+      real(dp), intent(inout) :: v(:, :)
+      call add_block(m, fa, fb, .true., b, v)
+   end subroutine add_rows
+
    ! ---- The projected term ---------------------------------------------
 
    !> The projected potential of nucleus `c` on one of its radial panels
@@ -1564,7 +1639,7 @@ contains
       end do
       if (nact == 0 .or. (n == 0 .and. what /= DO_MATRIX)) return
       nd = 0
-      if (what == DO_GRADIENT .or. what == DO_DERIV) nd = 1
+      if (what == DO_GRADIENT .or. what == DO_DERIV .or. what == DO_ROWS) nd = 1
       if (what == DO_HESSIAN) nd = 2
       nrow = NP*(c%lmax + 1)**2
       allocate (f(nrow, nact), df(nrow, merge(nact, 0, nd > 0), 3), ddf(nrow, merge(nact, 0, nd > 1), 6))
@@ -1603,7 +1678,7 @@ contains
          do i = 1, n
             fl(:, i) = f(r0:r1, list(i))
          end do
-         if (what == DO_MATRIX .or. what == DO_DERIV) then
+         if (what == DO_MATRIX .or. what == DO_DERIV .or. what == DO_ROWS) then
             call channel_matrix(c, l, n, wt(:, l), fl, df(r0:r1, :, :), list, iao, iat, what, v, dv)
          else
             allocate (dfl(r1 - r0 + 1, n, 3))
@@ -1671,6 +1746,12 @@ contains
          do j = 1, nmove
             at = iat(list(move(j)))
             jg = iao(list(move(j)))
+            if (what == DO_ROWS) then
+               do i = 1, n
+                  dv(jg, iao(list(i)), x, 1) = dv(jg, iao(list(i)), x, 1) + p(i, j)
+               end do
+               cycle
+            end if
             do i = 1, n
                ig = iao(list(i))
                dv(ig, jg, x, at) = dv(ig, jg, x, at) + p(i, j)
